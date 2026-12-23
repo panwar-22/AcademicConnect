@@ -5,7 +5,13 @@ from sqlalchemy.orm import Session
 
 from app.adapters.email import EmailProvider
 from app.core.config import Settings, get_settings
-from app.core.deps import get_client_ip, get_current_user, get_email_provider, get_request_id
+from app.core.deps import (
+    get_client_ip,
+    get_current_user,
+    get_email_provider,
+    get_request_id,
+    require_verified_email,
+)
 from app.database.session import get_db
 from app.models.user import User
 from app.schemas.auth import MessageResponse
@@ -39,7 +45,7 @@ def apply_to_requirement(
     requirement_id: uuid.UUID,
     payload: ApplicationCreateRequest,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified_email),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     email_provider: EmailProvider = Depends(get_email_provider),
@@ -104,7 +110,7 @@ def update_application_status(
 def send_invitation(
     payload: InvitationCreateRequest,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified_email),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     email_provider: EmailProvider = Depends(get_email_provider),

@@ -17,6 +17,9 @@ psycopg[binary]>=3.2.0,<4.0.0
 pwdlib[argon2]>=0.2.1,<1.0.0
 PyJWT>=2.9.0,<3.0.0
 
+# Cloud Storage (S3-compatible: AWS S3, Cloudflare R2, MinIO)
+boto3>=1.35.0,<2.0.0
+
 # Testing
 pytest>=8.3.0,<9.0.0
 httpx>=0.27.0,<1.0.0

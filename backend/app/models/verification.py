@@ -69,7 +69,7 @@ class VerificationDocument(Base, UUIDPrimaryKeyMixin, TimestampMixin, SoftDelete
             name="ck_verification_docs_purpose",
         ),
         CheckConstraint(
-            "scan_status IN ('PENDING', 'CLEAN', 'INFECTED', 'SKIPPED_DEV')",
+            "scan_status IN ('PENDING', 'CLEAN', 'INFECTED', 'ERROR', 'SKIPPED_DEV')",
             name="ck_verification_docs_scan_status",
         ),
         CheckConstraint(
@@ -106,3 +106,8 @@ class VerificationDocument(Base, UUIDPrimaryKeyMixin, TimestampMixin, SoftDelete
     visibility: Mapped[str] = mapped_column(
         String(24), nullable=False, default="PRIVATE", server_default="PRIVATE"
     )
+    storage_deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    scan_engine: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    scan_detail: Mapped[str | None] = mapped_column(String(255), nullable=True)

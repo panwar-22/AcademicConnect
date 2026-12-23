@@ -18,7 +18,11 @@ AcademicConnect is an India-wide, two-sided academic services marketplace connec
 | Phase 5: Applications (with history), Invitations, Connections & Notifications | Complete |
 | Phase 6: Verification Workflows, Audit Logs, Reviews, Reports & Admin Dashboard | Complete |
 | Phase 7: Testing, Security Hardening & Deployment | Complete |
-| Phase 8: Post-MVP AI Matching & Monetization | Deferred |
+| Phase 8: Codebase Audit & Production Gap Analysis | Complete |
+| Phase 9: Production Email Outbox, S3/R2 Storage & Malware Hook | Complete (mock-verified; live credentials pending) |
+| Phase 10: Security Review and Hardening | Complete |
+| Phase 11: Database & Infrastructure Preparation | Complete |
+| Phase 12: Playwright E2E Testing, N+1 Fix & CI | Next |
 
 ## Repository Layout
 

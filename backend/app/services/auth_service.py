@@ -5,7 +5,12 @@ from fastapi import HTTPException, status
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.adapters.email import EmailMessage, EmailProvider
+from app.adapters.email import EmailProvider
+from app.adapters.email_templates import (
+    render_email_verification,
+    render_password_reset,
+)
+from app.services.email_outbox_service import dispatch_outbox_ids, enqueue_email
 from app.core.config import Settings
 from app.core.deps import get_active_roles
 from app.core.security import (
@@ -88,14 +93,13 @@ def _issue_session_tokens(
     return response, raw_refresh
 
 
-def _create_and_send_email_verification(
+def _create_and_enqueue_email_verification(
     db: Session,
     *,
     user: User,
     settings: Settings,
-    email_provider: EmailProvider,
     ip_hash_value: str | None,
-) -> None:
+) -> uuid.UUID:
     now = datetime.now(timezone.utc)
     # Invalidate prior unconsumed verification tokens.
     db.execute(
@@ -120,18 +124,19 @@ def _create_and_send_email_verification(
         )
     )
     verify_url = f"{settings.frontend_base_url.rstrip('/')}/verify-email?token={raw_token}"
-    email_provider.send(
-        EmailMessage(
-            to=user.email,
-            subject="Verify your AcademicConnect email address",
-            text_body=(
-                f"Hello {user.full_name},\n\n"
-                f"Please verify your email address for AcademicConnect using this link:\n"
-                f"{verify_url}\n\n"
-                f"This link expires in {settings.email_verify_expire_hours} hours."
-            ),
-        )
+    subject, text_body, html_body = render_email_verification(
+        user.full_name, verify_url, settings.email_verify_expire_hours
     )
+    outbox = enqueue_email(
+        db,
+        to=user.email,
+        subject=subject,
+        text_body=text_body,
+        html_body=html_body,
+        template_name="email_verification",
+        max_attempts=settings.email_outbox_max_attempts,
+    )
+    return outbox.id
 
 
 def register_user(
@@ -203,15 +208,16 @@ def register_user(
         request_id=request_id,
     )
 
-    _create_and_send_email_verification(
+    outbox_id = _create_and_enqueue_email_verification(
         db,
         user=user,
         settings=settings,
-        email_provider=email_provider,
         ip_hash_value=ip_digest,
     )
 
     db.commit()
+    # Dispatch AFTER commit so external email outages never roll back registration.
+    dispatch_outbox_ids(db, [outbox_id], email_provider)
     db.refresh(user)
     return build_user_me(db, user)
 
@@ -469,14 +475,14 @@ def resend_verification_email(
     user = db.scalar(select(User).where(User.email == email, User.deleted_at.is_(None)))
     if user is None or user.is_email_verified or not user.is_active:
         return
-    _create_and_send_email_verification(
+    outbox_id = _create_and_enqueue_email_verification(
         db,
         user=user,
         settings=settings,
-        email_provider=email_provider,
         ip_hash_value=hash_ip(client_ip, settings.jwt_secret_key),
     )
     db.commit()
+    dispatch_outbox_ids(db, [outbox_id], email_provider)
 
 
 def request_password_reset(
@@ -517,18 +523,17 @@ def request_password_reset(
         )
     )
     reset_url = f"{settings.frontend_base_url.rstrip('/')}/reset-password?token={raw_token}"
-    email_provider.send(
-        EmailMessage(
-            to=user.email,
-            subject="Reset your AcademicConnect password",
-            text_body=(
-                f"Hello {user.full_name},\n\n"
-                f"A password reset was requested for your AcademicConnect account.\n"
-                f"Reset link: {reset_url}\n\n"
-                f"This link expires in {settings.password_reset_expire_minutes} minutes. "
-                f"If you did not request this, you can safely ignore this email."
-            ),
-        )
+    subject, text_body, html_body = render_password_reset(
+        user.full_name, reset_url, settings.password_reset_expire_minutes
+    )
+    outbox = enqueue_email(
+        db,
+        to=user.email,
+        subject=subject,
+        text_body=text_body,
+        html_body=html_body,
+        template_name="password_reset",
+        max_attempts=settings.email_outbox_max_attempts,
     )
     record_audit_event(
         db,
@@ -540,6 +545,7 @@ def request_password_reset(
         request_id=request_id,
     )
     db.commit()
+    dispatch_outbox_ids(db, [outbox.id], email_provider)
 
 
 def reset_password(

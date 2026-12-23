@@ -6,6 +6,7 @@ from app.models.collaboration import Application, Connection, Invitation, Notifi
 from app.models.expert import ExpertProfile, ExpertSkill
 from app.models.marketplace import ExpertService, Requirement, RequirementSkill, ServiceSkill
 from app.models.organization import Organization, OrganizationMember
+from app.models.outbox import EmailOutbox
 from app.models.taxonomy import Category, Skill
 from app.models.trust import Report, Review
 from app.models.user import User, UserRoleGrant
@@ -17,6 +18,7 @@ __all__ = [
     "AuthToken",
     "Category",
     "Connection",
+    "EmailOutbox",
     "ExpertProfile",
     "ExpertService",
     "ExpertSkill",

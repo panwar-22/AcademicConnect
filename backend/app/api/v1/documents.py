@@ -5,13 +5,16 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Resp
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.adapters.malware import MalwareScanner
 from app.adapters.storage import StorageProvider
 from app.core.config import Settings, get_settings
 from app.core.deps import (
     get_client_ip,
     get_current_user,
+    get_malware_scanner,
     get_request_id,
     get_storage_provider,
+    require_verified_email,
 )
 from app.core.rate_limit import rate_limit
 from app.database.session import get_db
@@ -20,6 +23,7 @@ from app.models.user import User
 from app.models.verification import VerificationDocument
 from app.schemas.auth import MessageResponse
 from app.schemas.verification import (
+    DocumentDownloadUrlResponse,
     DocumentResponse,
     VerificationClaimCreateRequest,
     VerificationClaimResponse,
@@ -44,10 +48,11 @@ async def upload_document(
     purpose: DocumentPurpose = Form(...),
     expert_profile_id: uuid.UUID | None = Form(default=None),
     organization_id: uuid.UUID | None = Form(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified_email),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
     storage: StorageProvider = Depends(get_storage_provider),
+    scanner: MalwareScanner = Depends(get_malware_scanner),
 ) -> DocumentResponse:
     # Read with an explicit upper bound (+1 byte above max 10MB) to prevent memory exhaustion.
     data = await file.read(10 * 1024 * 1024 + 1)
@@ -61,6 +66,7 @@ async def upload_document(
         organization_id=organization_id,
         settings=settings,
         storage=storage,
+        scanner=scanner,
         client_ip=get_client_ip(request),
         request_id=get_request_id(request),
     )
@@ -112,6 +118,27 @@ def download_document(
     )
 
 
+@documents_router.get("/{document_id}/download-url", response_model=DocumentDownloadUrlResponse)
+def get_document_download_url(
+    document_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+    storage: StorageProvider = Depends(get_storage_provider),
+) -> DocumentDownloadUrlResponse:
+    info = document_service.build_authorized_download_url(
+        db,
+        document_id=document_id,
+        user=current_user,
+        storage=storage,
+        settings=settings,
+        client_ip=get_client_ip(request),
+        request_id=get_request_id(request),
+    )
+    return DocumentDownloadUrlResponse(**info)
+
+
 @documents_router.delete("/{document_id}", response_model=MessageResponse)
 def delete_document(
     document_id: uuid.UUID,
@@ -119,29 +146,17 @@ def delete_document(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
+    storage: StorageProvider = Depends(get_storage_provider),
 ) -> MessageResponse:
-    doc = db.scalar(
-        select(VerificationDocument).where(
-            VerificationDocument.id == document_id,
-            VerificationDocument.deleted_at.is_(None),
-        )
-    )
-    if doc is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
-    if not document_service.can_access_document(db, current_user, doc):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
-
-    doc.deleted_at = datetime.now(timezone.utc)
-    record_audit_event(
+    document_service.delete_document_safely(
         db,
-        actor_user_id=current_user.id,
-        action="DOCUMENT_DELETED",
-        target_type="DOCUMENT",
-        target_id=doc.id,
-        ip_hash=hash_ip(get_client_ip(request), settings.jwt_secret_key),
+        document_id=document_id,
+        user=current_user,
+        storage=storage,
+        settings=settings,
+        client_ip=get_client_ip(request),
         request_id=get_request_id(request),
     )
-    db.commit()
     return MessageResponse(message="Document removed.")
 
 
@@ -153,7 +168,7 @@ def delete_document(
 def submit_claim(
     payload: VerificationClaimCreateRequest,
     request: Request,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified_email),
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> VerificationClaimResponse:

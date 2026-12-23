@@ -4,6 +4,9 @@ export const API_BASE_URL =
   import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000/api/v1";
 
 let inMemoryAccessToken: string | null = null;
+let inFlightRefresh: Promise<boolean> | null = null;
+
+export const SESSION_EXPIRED_EVENT = "ac:session-expired";
 
 export function setAccessToken(token: string | null): void {
   inMemoryAccessToken = token;
@@ -31,16 +34,63 @@ export class ApiError extends Error {
   }
 }
 
+async function performSingleFlightRefresh(): Promise<boolean> {
+  if (inFlightRefresh) {
+    return inFlightRefresh;
+  }
+  const csrf = readCookie("ac_csrf_token");
+  if (!csrf) {
+    return false;
+  }
+
+  inFlightRefresh = fetch(`${API_BASE_URL}/auth/refresh`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      Accept: "application/json",
+      "X-CSRF-Token": csrf,
+    },
+  })
+    .then(async (resp) => {
+      if (!resp.ok) {
+        setAccessToken(null);
+        window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+        return false;
+      }
+      const data = (await resp.json()) as { access_token?: string };
+      if (!data.access_token) {
+        setAccessToken(null);
+        window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+        return false;
+      }
+      setAccessToken(data.access_token);
+      return true;
+    })
+    .catch(() => {
+      setAccessToken(null);
+      window.dispatchEvent(new Event(SESSION_EXPIRED_EVENT));
+      return false;
+    })
+    .finally(() => {
+      inFlightRefresh = null;
+    });
+
+  return inFlightRefresh;
+}
+
 interface RequestOptions extends RequestInit {
   includeCsrf?: boolean;
   auth?: boolean;
+  _retried?: boolean;
 }
+
+const NO_REFRESH_PATHS = new Set(["/auth/login", "/auth/refresh", "/auth/logout", "/auth/register"]);
 
 export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const { includeCsrf = false, auth = false, headers, ...rest } = options;
+  const { includeCsrf = false, auth = false, _retried = false, headers, ...rest } = options;
   const mergedHeaders = new Headers(headers);
   mergedHeaders.set("Accept", "application/json");
 
@@ -64,6 +114,19 @@ export async function apiRequest<T>(
     headers: mergedHeaders,
     credentials: "include",
   });
+
+  // Single-flight transparent refresh on expired access JWT (strictly max 1 retry, no loops).
+  if (
+    response.status === 401 &&
+    auth &&
+    !_retried &&
+    !NO_REFRESH_PATHS.has(path)
+  ) {
+    const refreshed = await performSingleFlightRefresh();
+    if (refreshed) {
+      return apiRequest<T>(path, { ...options, _retried: true });
+    }
+  }
 
   if (!response.ok) {
     let message = `Request failed (${response.status})`;

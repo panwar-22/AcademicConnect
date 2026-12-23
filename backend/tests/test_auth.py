@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.adapters.email import EmailMessage
+from app.adapters.email import EmailMessage, EmailSendResult
 from app.core.deps import get_email_provider
 from app.core.rate_limit import rate_limiter
 from app.database.session import get_session_factory
@@ -19,8 +19,9 @@ class CapturingEmailProvider:
     def __init__(self) -> None:
         self.messages: list[EmailMessage] = []
 
-    def send(self, message: EmailMessage) -> None:
+    def send(self, message: EmailMessage) -> EmailSendResult:
         self.messages.append(message)
+        return EmailSendResult(provider="capture", message_id="cap_1")
 
     def extract_token(self, recipient: str) -> str:
         for message in reversed(self.messages):

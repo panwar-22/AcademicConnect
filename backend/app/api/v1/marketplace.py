@@ -5,7 +5,12 @@ from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.core.deps import get_client_ip, get_current_user, get_request_id
+from app.core.deps import (
+    get_client_ip,
+    get_current_user,
+    get_optional_user,
+    get_request_id,
+)
 from app.database.session import get_db
 from app.models.enums import WorkMode
 from app.models.user import User
@@ -155,9 +160,10 @@ def list_my_requirements(
 @requirements_router.get("/{req_id}", response_model=RequirementResponse)
 def get_requirement(
     req_id: uuid.UUID,
+    viewer: User | None = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ) -> RequirementResponse:
-    return marketplace_service.get_requirement_detail(db, req_id=req_id, viewer=None)
+    return marketplace_service.get_requirement_detail(db, req_id=req_id, viewer=viewer)
 
 
 @requirements_router.put("/{req_id}", response_model=RequirementResponse)

@@ -1,17 +1,74 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ShieldCheck } from "lucide-react";
+import { AlertCircle, Download, FileText, Loader2, ShieldCheck } from "lucide-react";
 import { DashboardLayout } from "@/components/shared/DashboardLayout";
 import { VerificationBadge } from "@/components/shared/VerificationBadge";
 import { Button } from "@/components/ui/button";
+import { safeDocumentErrorMessage } from "@/lib/documentErrors";
 import { cn } from "@/lib/utils";
 import { adminApi } from "@/services/adminApi";
+import { documentsApi } from "@/services/marketplaceApi";
+import type { DocumentItem } from "@/types/api";
 
 type TabKey = "overview" | "verifications" | "users" | "requirements" | "reports" | "audit";
 
 export function AdminDashboardPage() {
   const [tab, setTab] = useState<TabKey>("overview");
+  const [expandedClaimId, setExpandedClaimId] = useState<string | null>(null);
+  const [claimDocs, setClaimDocs] = useState<Record<string, DocumentItem[]>>({});
+  const [loadingClaimDocsId, setLoadingClaimDocsId] = useState<string | null>(null);
+  const [claimDocErrors, setClaimDocErrors] = useState<Record<string, string>>({});
+  const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
   const queryClient = useQueryClient();
+
+  const loadClaimDocs = async (claimId: string, forceReload = false) => {
+    if (!forceReload && expandedClaimId === claimId) {
+      setExpandedClaimId(null);
+      return;
+    }
+    setExpandedClaimId(claimId);
+    setClaimDocErrors((prev) => {
+      if (!prev[claimId]) return prev;
+      const next = { ...prev };
+      delete next[claimId];
+      return next;
+    });
+    if (forceReload || !claimDocs[claimId]) {
+      setLoadingClaimDocsId(claimId);
+      try {
+        const docs = await adminApi.claimDocuments(claimId);
+        setClaimDocs((prev) => ({ ...prev, [claimId]: docs }));
+      } catch (err) {
+        setClaimDocErrors((prev) => ({
+          ...prev,
+          [claimId]: safeDocumentErrorMessage(err, "load"),
+        }));
+      } finally {
+        setLoadingClaimDocsId((curr) => (curr === claimId ? null : curr));
+      }
+    }
+  };
+
+  const handleDownloadDoc = async (doc: DocumentItem) => {
+    setDownloadErrors((prev) => {
+      if (!prev[doc.id]) return prev;
+      const next = { ...prev };
+      delete next[doc.id];
+      return next;
+    });
+    setDownloadingDocId(doc.id);
+    try {
+      await documentsApi.openDownload(doc);
+    } catch (err) {
+      setDownloadErrors((prev) => ({
+        ...prev,
+        [doc.id]: safeDocumentErrorMessage(err, "download"),
+      }));
+    } finally {
+      setDownloadingDocId((curr) => (curr === doc.id ? null : curr));
+    }
+  };
 
   const metricsQuery = useQuery({ queryKey: ["admin", "metrics"], queryFn: adminApi.dashboard });
   const verifQuery = useQuery({
@@ -132,41 +189,118 @@ export function AdminDashboardPage() {
           {(verifQuery.data ?? []).map((c) => (
             <div
               key={c.id}
-              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5"
+              className="rounded-xl border border-slate-200 bg-white p-5"
             >
-              <div>
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="h-4 w-4 text-navy-800" />
-                  <span className="font-semibold text-navy-900">{c.claim_type}</span>
-                  <VerificationBadge status={c.status} />
+              <div className="flex flex-wrap items-center justify-between gap-4">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 text-navy-800" />
+                    <span className="font-semibold text-navy-900">{c.claim_type}</span>
+                    <VerificationBadge status={c.status} />
+                  </div>
+                  {c.evidence_summary?.note && (
+                    <p className="mt-1 text-xs text-slate-600">{c.evidence_summary.note}</p>
+                  )}
                 </div>
-                {c.evidence_summary?.note && (
-                  <p className="mt-1 text-xs text-slate-600">{c.evidence_summary.note}</p>
-                )}
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => loadClaimDocs(c.id)}
+                  >
+                    <FileText className="h-3.5 w-3.5" />
+                    {expandedClaimId === c.id ? "Hide docs" : "View docs"}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => decideClaim.mutate({ id: c.id, status: "UNDER_REVIEW" })}
+                  >
+                    Review
+                  </Button>
+                  <Button
+                    variant="accent"
+                    size="sm"
+                    onClick={() => decideClaim.mutate({ id: c.id, status: "VERIFIED" })}
+                  >
+                    Verify
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => decideClaim.mutate({ id: c.id, status: "REJECTED" })}
+                  >
+                    Reject
+                  </Button>
+                </div>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => decideClaim.mutate({ id: c.id, status: "UNDER_REVIEW" })}
-                >
-                  Review
-                </Button>
-                <Button
-                  variant="accent"
-                  size="sm"
-                  onClick={() => decideClaim.mutate({ id: c.id, status: "VERIFIED" })}
-                >
-                  Verify
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => decideClaim.mutate({ id: c.id, status: "REJECTED" })}
-                >
-                  Reject
-                </Button>
-              </div>
+              {expandedClaimId === c.id && (
+                <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                  {loadingClaimDocsId === c.id ? (
+                    <p className="flex items-center gap-2 text-xs text-slate-500">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      Loading attached documents...
+                    </p>
+                  ) : claimDocErrors[c.id] ? (
+                    <div
+                      role="alert"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700"
+                    >
+                      <span className="flex items-center gap-2">
+                        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                        {claimDocErrors[c.id]}
+                      </span>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => void loadClaimDocs(c.id, true)}
+                      >
+                        Retry
+                      </Button>
+                    </div>
+                  ) : (claimDocs[c.id] ?? []).length === 0 ? (
+                    <p className="text-xs text-slate-500">No documents attached to this claim.</p>
+                  ) : (
+                    (claimDocs[c.id] ?? []).map((doc) => (
+                      <div
+                        key={doc.id}
+                        className="rounded-lg border border-slate-200 px-3 py-2 text-xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <span className="font-medium text-navy-900">{doc.original_filename}</span>{" "}
+                            <span className="text-slate-500">
+                              ({doc.doc_purpose} · scan: {doc.scan_status})
+                            </span>
+                          </div>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={downloadingDocId === doc.id}
+                            onClick={() => void handleDownloadDoc(doc)}
+                          >
+                            {downloadingDocId === doc.id ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Download className="h-3.5 w-3.5" />
+                            )}
+                            {downloadingDocId === doc.id ? "Opening..." : "Download"}
+                          </Button>
+                        </div>
+                        {downloadErrors[doc.id] && (
+                          <p
+                            role="alert"
+                            className="mt-2 flex items-center gap-1.5 text-xs text-red-700"
+                          >
+                            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                            {downloadErrors[doc.id]}
+                          </p>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
           ))}
         </div>

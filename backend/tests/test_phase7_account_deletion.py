@@ -4,7 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.adapters.email import EmailMessage
+from app.adapters.email import EmailMessage, EmailSendResult
 from app.core.deps import get_email_provider
 from app.core.rate_limit import rate_limiter
 from app.database.session import get_session_factory
@@ -14,8 +14,8 @@ from app.models.user import User
 
 
 class NoOpEmail:
-    def send(self, message: EmailMessage) -> None:
-        return None
+    def send(self, message: EmailMessage) -> EmailSendResult:
+        return EmailSendResult(provider="noop", message_id="noop")
 
 
 @pytest.fixture(autouse=True)

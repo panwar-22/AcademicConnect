@@ -99,7 +99,15 @@ class DocumentScanStatus(StrEnum):
     PENDING = "PENDING"
     CLEAN = "CLEAN"
     INFECTED = "INFECTED"
+    ERROR = "ERROR"
     SKIPPED_DEV = "SKIPPED_DEV"
+
+
+class EmailOutboxStatus(StrEnum):
+    PENDING = "PENDING"
+    SENT = "SENT"
+    FAILED = "FAILED"
+    DEAD_LETTER = "DEAD_LETTER"
 
 
 class DocumentVisibility(StrEnum):

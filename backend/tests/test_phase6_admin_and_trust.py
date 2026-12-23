@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.adapters.email import EmailMessage
+from app.adapters.email import EmailMessage, EmailSendResult
 from app.adapters.storage import LocalPrivateStorageProvider
 from app.core.deps import get_email_provider, get_storage_provider
 from app.core.rate_limit import rate_limiter
@@ -21,8 +21,8 @@ VALID_PDF = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"
 
 
 class NoOpEmail:
-    def send(self, message: EmailMessage) -> None:
-        return None
+    def send(self, message: EmailMessage) -> EmailSendResult:
+        return EmailSendResult(provider="noop", message_id="noop")
 
 
 @pytest.fixture()
@@ -56,6 +56,11 @@ def _reg_login(client: TestClient, role: str, name: str, make_admin: bool = Fals
         with get_session_factory()() as db:
             db.add(UserRoleGrant(user_id=uuid.UUID(user_id), role=UserRole.PLATFORM_ADMIN.value))
             db.commit()
+
+    with get_session_factory()() as db:
+        u = db.scalar(select(User).where(User.email == email))
+        u.is_email_verified = True
+        db.commit()
 
     login = client.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword123"})
     assert login.status_code == 200

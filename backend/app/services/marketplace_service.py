@@ -365,6 +365,11 @@ def create_requirement(
 
     published_at: datetime | None = None
     if payload.status == RequirementStatus.PUBLISHED:
+        if settings.email_verification_required_for_sensitive_actions and not user.is_email_verified:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Please verify your email address before publishing requirements.",
+            )
         _ensure_org_can_publish(db, org)
         published_at = datetime.now(timezone.utc)
 
@@ -506,6 +511,11 @@ def update_requirement_status(
                 detail=f"Cannot transition requirement from {req.status} to {new_status.value}.",
             )
         if new_status == RequirementStatus.PUBLISHED:
+            if settings.email_verification_required_for_sensitive_actions and not user.is_email_verified:
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Please verify your email address before publishing requirements.",
+                )
             _ensure_org_can_publish(db, org)
             req.published_at = req.published_at or datetime.now(timezone.utc)
         old_status = req.status

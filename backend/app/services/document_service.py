@@ -1,11 +1,13 @@
+import logging
 import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.adapters.storage import StorageProvider
+from app.adapters.malware import MalwareScanner
+from app.adapters.storage import StorageError, StorageProvider
 from app.core.config import Settings
 from app.core.deps import get_active_roles
 from app.core.security import hash_ip
@@ -15,18 +17,21 @@ from app.models.enums import (
     DocumentVisibility,
     OrgKind,
     OrgMemberRole,
+    OrgMemberStatus,
     UserRole,
     VerificationClaimType,
     VerificationStatus,
 )
 from app.models.expert import ExpertProfile
-from app.models.organization import Organization
+from app.models.organization import Organization, OrganizationMember
 from app.models.user import User
 from app.models.verification import VerificationClaim, VerificationDocument
 from app.schemas.verification import VerificationClaimCreateRequest
 from app.services.audit_service import record_audit_event
 from app.services.organization_service import require_org_role
 from app.services.upload_validation import validate_uploaded_file
+
+logger = logging.getLogger(__name__)
 
 EXPERT_CLAIMS = {
     VerificationClaimType.IDENTITY.value,
@@ -50,6 +55,7 @@ def upload_private_document(
     organization_id: uuid.UUID | None,
     settings: Settings,
     storage: StorageProvider,
+    scanner: MalwareScanner,
     client_ip: str | None,
     request_id: str | None,
 ) -> VerificationDocument:
@@ -82,16 +88,28 @@ def upload_private_document(
             {OrgMemberRole.OWNER.value, OrgMemberRole.ADMIN.value},
         )
 
+    scan_result = scanner.scan_bytes(data, validated.sanitized_filename)
+    if scan_result.status == DocumentScanStatus.INFECTED.value:
+        record_audit_event(
+            db,
+            actor_user_id=user.id,
+            action="DOCUMENT_UPLOAD_BLOCKED_MALWARE",
+            target_type="DOCUMENT",
+            metadata={"purpose": purpose, "engine": scan_result.engine, "signature": scan_result.signature},
+            ip_hash=hash_ip(client_ip, settings.jwt_secret_key),
+            request_id=request_id,
+        )
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Uploaded file was rejected by malware scanning.",
+        )
+
     stored = storage.put_private(validated.storage_key, data, validated.detected_mime)
     visibility = (
         DocumentVisibility.PRIVATE.value
         if purpose != DocumentPurpose.LOGO.value and purpose != DocumentPurpose.AVATAR.value
         else DocumentVisibility.PUBLIC_ASSET.value
-    )
-    scan_status = (
-        DocumentScanStatus.SKIPPED_DEV.value
-        if settings.app_env == "development"
-        else DocumentScanStatus.PENDING.value
     )
 
     doc = VerificationDocument(
@@ -105,7 +123,9 @@ def upload_private_document(
         mime_type=validated.detected_mime,
         size_bytes=stored.size_bytes,
         sha256_checksum=stored.sha256_checksum,
-        scan_status=scan_status,
+        scan_status=scan_result.status,
+        scan_engine=scan_result.engine,
+        scan_detail=scan_result.detail[:255] if scan_result.detail else None,
         visibility=visibility,
     )
     db.add(doc)
@@ -159,6 +179,22 @@ def can_access_document(db: Session, user: User, doc: VerificationDocument) -> b
     return False
 
 
+def _ensure_document_scan_allows_use(doc: VerificationDocument, settings: Settings) -> None:
+    if doc.scan_status == DocumentScanStatus.INFECTED.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Document is quarantined and cannot be accessed.",
+        )
+    if settings.enforces_clean_scan and doc.scan_status != DocumentScanStatus.CLEAN.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=(
+                f"Document is awaiting successful malware scanning (status={doc.scan_status}) "
+                "and cannot be downloaded or used yet."
+            ),
+        )
+
+
 def get_authorized_document_bytes(
     db: Session,
     *,
@@ -181,11 +217,7 @@ def get_authorized_document_bytes(
     if not can_access_document(db, user, doc):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
 
-    if doc.scan_status == DocumentScanStatus.INFECTED.value:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Document is quarantined and cannot be downloaded.",
-        )
+    _ensure_document_scan_allows_use(doc, settings)
 
     try:
         content = storage.read_private(doc.storage_key)
@@ -203,6 +235,122 @@ def get_authorized_document_bytes(
     )
     db.commit()
     return doc, content
+
+
+def build_authorized_download_url(
+    db: Session,
+    *,
+    document_id: uuid.UUID,
+    user: User,
+    storage: StorageProvider,
+    settings: Settings,
+    client_ip: str | None,
+    request_id: str | None,
+) -> dict:
+    doc = db.scalar(
+        select(VerificationDocument).where(
+            VerificationDocument.id == document_id,
+            VerificationDocument.deleted_at.is_(None),
+        )
+    )
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    if not can_access_document(db, user, doc):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    _ensure_document_scan_allows_use(doc, settings)
+
+    try:
+        signed_url = storage.generate_signed_download_url(
+            doc.storage_key,
+            ttl_seconds=settings.signed_url_ttl_seconds,
+            download_filename=doc.original_filename,
+        )
+        mode = "signed_url"
+        expires_in = settings.signed_url_ttl_seconds
+    except NotImplementedError:
+        signed_url = f"{settings.api_v1_prefix}/documents/{doc.id}/download"
+        mode = "proxy_stream"
+        expires_in = None
+
+    record_audit_event(
+        db,
+        actor_user_id=user.id,
+        action="DOCUMENT_DOWNLOAD_URL_ISSUED",
+        target_type="DOCUMENT",
+        target_id=doc.id,
+        metadata={"mode": mode},
+        ip_hash=hash_ip(client_ip, settings.jwt_secret_key),
+        request_id=request_id,
+    )
+    db.commit()
+    return {
+        "document_id": doc.id,
+        "original_filename": doc.original_filename,
+        "mime_type": doc.mime_type,
+        "mode": mode,
+        "url": signed_url,
+        "expires_in_seconds": expires_in,
+    }
+
+
+def delete_document_safely(
+    db: Session,
+    *,
+    document_id: uuid.UUID,
+    user: User,
+    storage: StorageProvider,
+    settings: Settings,
+    client_ip: str | None,
+    request_id: str | None,
+) -> None:
+    doc = db.scalar(
+        select(VerificationDocument).where(
+            VerificationDocument.id == document_id,
+            VerificationDocument.deleted_at.is_(None),
+        )
+    )
+    if doc is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+    if not can_access_document(db, user, doc):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+
+    now = datetime.now(timezone.utc)
+    # Clear profile convenience pointers before soft deleting.
+    db.execute(
+        update(ExpertProfile).where(ExpertProfile.cv_document_id == doc.id).values(cv_document_id=None)
+    )
+    db.execute(
+        update(ExpertProfile)
+        .where(ExpertProfile.avatar_document_id == doc.id)
+        .values(avatar_document_id=None)
+    )
+    db.execute(
+        update(Organization).where(Organization.logo_document_id == doc.id).values(logo_document_id=None)
+    )
+    doc.deleted_at = now
+    record_audit_event(
+        db,
+        actor_user_id=user.id,
+        action="DOCUMENT_DELETED",
+        target_type="DOCUMENT",
+        target_id=doc.id,
+        ip_hash=hash_ip(client_ip, settings.jwt_secret_key),
+        request_id=request_id,
+    )
+    db.commit()
+
+    # Best-effort post-commit storage purge; failures remain retryable via cleanup_orphan_documents CLI.
+    try:
+        storage.delete(doc.storage_key)
+        doc.storage_deleted_at = datetime.now(timezone.utc)
+        db.commit()
+    except (StorageError, OSError) as exc:
+        db.rollback()
+        logger.warning(
+            "Deferred orphan cleanup for document_id=%s error=%s",
+            doc.id,
+            type(exc).__name__,
+        )
 
 
 def submit_verification_claim(
@@ -272,6 +420,7 @@ def submit_verification_claim(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="You cannot attach documents you do not own or manage.",
             )
+        _ensure_document_scan_allows_use(doc, settings)
 
     now = datetime.now(timezone.utc)
     # Submitting a claim ALWAYS sets status=PENDING — never VERIFIED automatically.
@@ -312,18 +461,25 @@ def list_my_verification_claims(db: Session, user: User) -> list[VerificationCla
     expert = db.scalar(
         select(ExpertProfile.id).where(ExpertProfile.user_id == user.id, ExpertProfile.deleted_at.is_(None))
     )
-    owned_org_ids = list(
+    # Include all active organizations where the user is OWNER or ADMIN (not just creator).
+    managed_org_ids = list(
         db.scalars(
-            select(Organization.id)
-            .where(Organization.created_by_user_id == user.id, Organization.deleted_at.is_(None))
+            select(OrganizationMember.organization_id)
+            .join(Organization, Organization.id == OrganizationMember.organization_id)
+            .where(
+                OrganizationMember.user_id == user.id,
+                OrganizationMember.status == OrgMemberStatus.ACTIVE.value,
+                OrganizationMember.member_role.in_([OrgMemberRole.OWNER.value, OrgMemberRole.ADMIN.value]),
+                Organization.deleted_at.is_(None),
+            )
         ).all()
     )
 
     conditions = [VerificationClaim.subject_user_id == user.id]
     if expert is not None:
         conditions.append(VerificationClaim.expert_profile_id == expert)
-    if owned_org_ids:
-        conditions.append(VerificationClaim.organization_id.in_(owned_org_ids))
+    if managed_org_ids:
+        conditions.append(VerificationClaim.organization_id.in_(managed_org_ids))
 
     from sqlalchemy import or_
 

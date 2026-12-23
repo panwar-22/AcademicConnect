@@ -16,11 +16,22 @@ class DocumentResponse(BaseModel):
     size_bytes: int
     sha256_checksum: str
     scan_status: str
+    scan_engine: str | None = None
+    scan_detail: str | None = None
     visibility: str
     expert_profile_id: uuid.UUID | None = None
     organization_id: uuid.UUID | None = None
     claim_id: uuid.UUID | None = None
     created_at: datetime
+
+
+class DocumentDownloadUrlResponse(BaseModel):
+    document_id: uuid.UUID
+    original_filename: str
+    mime_type: str
+    mode: str  # "signed_url" | "proxy_stream"
+    url: str
+    expires_in_seconds: int | None = None
 
 
 class VerificationClaimCreateRequest(BaseModel):

@@ -6,7 +6,9 @@ from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
-from app.adapters.email import EmailMessage, EmailProvider
+from app.adapters.email import EmailProvider
+from app.adapters.email_templates import render_notification_email
+from app.services.email_outbox_service import dispatch_outbox_ids, enqueue_email
 from app.core.config import Settings
 from app.core.deps import get_active_roles
 from app.core.security import hash_ip
@@ -29,7 +31,7 @@ from app.models.organization import Organization
 from app.models.taxonomy import Category, Skill
 from app.models.trust import Report, Review
 from app.models.user import User
-from app.models.verification import VerificationClaim
+from app.models.verification import VerificationClaim, VerificationDocument
 from app.schemas.trust import (
     AdminCategoryCreateRequest,
     AdminDashboardMetrics,
@@ -341,6 +343,7 @@ def decide_verification_claim(
         org = db.get(Organization, claim.organization_id)
         target_user_id = org.created_by_user_id if org else None
 
+    outbox_ids: list[uuid.UUID] = []
     if target_user_id is not None:
         title = f"{claim.claim_type} verification: {claim.status}"
         body = payload.review_note or f"Your {claim.claim_type} verification claim is now {claim.status}."
@@ -356,7 +359,17 @@ def decide_verification_claim(
         )
         recipient = db.get(User, target_user_id)
         if recipient is not None:
-            email_provider.send(EmailMessage(to=recipient.email, subject=title, text_body=body))
+            subject, text_body, html_body = render_notification_email(title, body)
+            outbox = enqueue_email(
+                db,
+                to=recipient.email,
+                subject=subject,
+                text_body=text_body,
+                html_body=html_body,
+                template_name="verification_updated",
+                max_attempts=settings.email_outbox_max_attempts,
+            )
+            outbox_ids.append(outbox.id)
 
     record_audit_event(
         db,
@@ -369,8 +382,26 @@ def decide_verification_claim(
         request_id=request_id,
     )
     db.commit()
+    if outbox_ids:
+        dispatch_outbox_ids(db, outbox_ids, email_provider)
     db.refresh(claim)
     return claim
+
+
+def list_claim_documents(db: Session, claim_id: uuid.UUID) -> list[VerificationDocument]:
+    claim = db.get(VerificationClaim, claim_id)
+    if claim is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Verification claim not found.")
+    return list(
+        db.scalars(
+            select(VerificationDocument)
+            .where(
+                VerificationDocument.claim_id == claim_id,
+                VerificationDocument.deleted_at.is_(None),
+            )
+            .order_by(VerificationDocument.created_at.desc())
+        ).all()
+    )
 
 
 def moderate_requirement(

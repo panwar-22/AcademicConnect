@@ -6,7 +6,9 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.adapters.email import EmailMessage, EmailProvider
+from app.adapters.email import EmailProvider
+from app.adapters.email_templates import render_notification_email
+from app.services.email_outbox_service import dispatch_outbox_ids, enqueue_email
 from app.core.config import Settings
 from app.core.security import hash_ip
 from app.models.collaboration import Application, Connection, Invitation, Notification
@@ -80,7 +82,7 @@ def _notify(
     entity_type: str | None = None,
     entity_id: uuid.UUID | None = None,
     email_provider: EmailProvider | None = None,
-) -> None:
+) -> uuid.UUID | None:
     db.add(
         Notification(
             user_id=user_id,
@@ -94,7 +96,17 @@ def _notify(
     if email_provider is not None:
         recipient = db.get(User, user_id)
         if recipient is not None and recipient.email:
-            email_provider.send(EmailMessage(to=recipient.email, subject=title, text_body=body))
+            subject, text_body, html_body = render_notification_email(title, body)
+            outbox = enqueue_email(
+                db,
+                to=recipient.email,
+                subject=subject,
+                text_body=text_body,
+                html_body=html_body,
+                template_name=notification_type.lower()[:64],
+            )
+            return outbox.id
+    return None
 
 
 def _serialize_application(db: Session, app_row: Application) -> ApplicationResponse:
@@ -259,7 +271,7 @@ def apply_to_requirement(
             detail="You already have an active application for this requirement.",
         )
 
-    _notify(
+    outbox_id = _notify(
         db,
         user_id=req.created_by_user_id,
         notification_type="APPLICATION_RECEIVED",
@@ -280,6 +292,8 @@ def apply_to_requirement(
         request_id=request_id,
     )
     db.commit()
+    if outbox_id:
+        dispatch_outbox_ids(db, [outbox_id], email_provider)
     db.refresh(application)
     return _serialize_application(db, application)
 
@@ -378,7 +392,7 @@ def update_application_status(
         notif_body = f"Your application for '{req.title}' is now {new_status.value}."
 
     app_row.status_changed_at = now
-    _notify(
+    outbox_id = _notify(
         db,
         user_id=notify_target,
         notification_type="APPLICATION_STATUS_UPDATED",
@@ -399,6 +413,8 @@ def update_application_status(
         request_id=request_id,
     )
     db.commit()
+    if outbox_id:
+        dispatch_outbox_ids(db, [outbox_id], email_provider)
     db.refresh(app_row)
     return _serialize_application(db, app_row)
 
@@ -477,7 +493,7 @@ def send_invitation(
     db.add(inv)
     db.flush()
 
-    _notify(
+    outbox_id = _notify(
         db,
         user_id=expert.user_id,
         notification_type="INVITATION_RECEIVED",
@@ -498,6 +514,8 @@ def send_invitation(
         request_id=request_id,
     )
     db.commit()
+    if outbox_id:
+        dispatch_outbox_ids(db, [outbox_id], email_provider)
     db.refresh(inv)
     return _serialize_invitation(db, inv)
 
@@ -581,7 +599,7 @@ def respond_invitation(
 
     inv.status = new_status.value
     inv.responded_at = datetime.now(timezone.utc)
-    _notify(
+    outbox_id = _notify(
         db,
         user_id=notify_target,
         notification_type="INVITATION_STATUS_UPDATED",
@@ -602,6 +620,8 @@ def respond_invitation(
         request_id=request_id,
     )
     db.commit()
+    if outbox_id:
+        dispatch_outbox_ids(db, [outbox_id], email_provider)
     db.refresh(inv)
     return _serialize_invitation(db, inv)
 
@@ -654,7 +674,7 @@ def request_connection(
     db.add(conn)
     db.flush()
 
-    _notify(
+    outbox_id = _notify(
         db,
         user_id=recipient.id,
         notification_type="CONNECTION_REQUESTED",
@@ -665,6 +685,8 @@ def request_connection(
         email_provider=email_provider,
     )
     db.commit()
+    if outbox_id:
+        dispatch_outbox_ids(db, [outbox_id], email_provider)
     db.refresh(conn)
     return _serialize_connection(db, conn, user.id)
 
@@ -706,7 +728,7 @@ def respond_connection(
 
     conn.status = new_status.value
     conn.responded_at = datetime.now(timezone.utc)
-    _notify(
+    outbox_id = _notify(
         db,
         user_id=conn.requester_user_id,
         notification_type="CONNECTION_UPDATED",
@@ -717,6 +739,8 @@ def respond_connection(
         email_provider=email_provider,
     )
     db.commit()
+    if outbox_id:
+        dispatch_outbox_ids(db, [outbox_id], email_provider)
     db.refresh(conn)
     return _serialize_connection(db, conn, user.id)
 

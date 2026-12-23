@@ -77,6 +77,9 @@ const SettingsPage = lazy(() =>
 const AdminDashboardPage = lazy(() =>
   import("@/dashboards/AdminDashboardPage").then((m) => ({ default: m.AdminDashboardPage })),
 );
+const NotFoundPage = lazy(() =>
+  import("@/pages/NotFoundPage").then((m) => ({ default: m.NotFoundPage })),
+);
 
 function RouteFallback() {
   return (
@@ -118,6 +121,7 @@ export function AppRoutes() {
         <Route path="/dashboard/verifications" element={<ProtectedRoute><DocumentsVerificationPage /></ProtectedRoute>} />
         <Route path="/dashboard/settings" element={<ProtectedRoute><SettingsPage /></ProtectedRoute>} />
         <Route path="/admin" element={<AdminRoute><AdminDashboardPage /></AdminRoute>} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
     </Suspense>
   );

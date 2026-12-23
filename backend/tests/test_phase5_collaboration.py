@@ -5,7 +5,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.adapters.email import EmailMessage
+from app.adapters.email import EmailMessage, EmailSendResult
 from app.core.deps import get_email_provider
 from app.core.rate_limit import rate_limiter
 from app.database.session import get_session_factory
@@ -17,8 +17,8 @@ from app.models.verification import VerificationClaim
 
 
 class NoOpEmail:
-    def send(self, message: EmailMessage) -> None:
-        return None
+    def send(self, message: EmailMessage) -> EmailSendResult:
+        return EmailSendResult(provider="noop", message_id="noop")
 
 
 @pytest.fixture(autouse=True)
@@ -44,6 +44,10 @@ def _reg_login(client: TestClient, role: str, name: str) -> tuple[str, str, dict
     )
     assert reg.status_code == 201
     user_id = reg.json()["id"]
+    with get_session_factory()() as db:
+        u = db.scalar(select(User).where(User.email == email))
+        u.is_email_verified = True
+        db.commit()
     login = client.post("/api/v1/auth/login", json={"email": email, "password": "StrongPassword123"})
     return email, user_id, {"Authorization": f"Bearer {login.json()['access_token']}"}
 

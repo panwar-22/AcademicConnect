@@ -160,6 +160,20 @@ export const documentsApi = {
     link.remove();
     URL.revokeObjectURL(url);
   },
+  openDownload: async (doc: DocumentItem): Promise<void> => {
+    const info = await apiRequest<{
+      mode: "signed_url" | "proxy_stream";
+      url: string;
+    }>(`/documents/${doc.id}/download-url`, { auth: true });
+    if (info.mode === "signed_url") {
+      if (!info.url || !/^https?:\/\//i.test(info.url)) {
+        throw new Error("Invalid download link received.");
+      }
+      window.open(info.url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    await documentsApi.download(doc);
+  },
   remove: (id: string) =>
     apiRequest<MessageResponse>(`/documents/${id}`, { method: "DELETE", auth: true }),
 };

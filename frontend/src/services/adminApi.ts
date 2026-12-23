@@ -1,5 +1,5 @@
 import { apiRequest } from "@/services/apiClient";
-import type { Requirement, VerificationClaim } from "@/types/api";
+import type { DocumentItem, Requirement, VerificationClaim } from "@/types/api";
 
 export interface AdminMetrics {
   total_users: number;
@@ -57,6 +57,8 @@ export const adminApi = {
       body: JSON.stringify({ action, reason }),
     }),
   verifications: () => apiRequest<VerificationClaim[]>("/admin/verifications", { auth: true }),
+  claimDocuments: (claimId: string) =>
+    apiRequest<DocumentItem[]>(`/admin/verifications/${claimId}/documents`, { auth: true }),
   decideVerification: (
     claimId: string,
     status: "UNDER_REVIEW" | "VERIFIED" | "REJECTED",

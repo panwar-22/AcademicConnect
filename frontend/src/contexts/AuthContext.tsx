@@ -6,7 +6,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { setAccessToken } from "@/services/apiClient";
+import { SESSION_EXPIRED_EVENT, setAccessToken } from "@/services/apiClient";
 import { authApi, type LoginInput, type RegisterInput } from "@/services/authApi";
 import type { SelfAssignableRole, UserMe } from "@/types/api";
 
@@ -54,6 +54,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => {
       active = false;
     };
+  }, []);
+
+  useEffect(() => {
+    const handleExpired = () => {
+      setAccessToken(null);
+      setUser(null);
+    };
+    window.addEventListener(SESSION_EXPIRED_EVENT, handleExpired);
+    return () => window.removeEventListener(SESSION_EXPIRED_EVENT, handleExpired);
   }, []);
 
   const login = useCallback(async (input: LoginInput) => {

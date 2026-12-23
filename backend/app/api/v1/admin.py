@@ -36,7 +36,7 @@ from app.schemas.trust import (
     ReviewCreateRequest,
     ReviewResponse,
 )
-from app.schemas.verification import VerificationClaimResponse
+from app.schemas.verification import DocumentResponse, VerificationClaimResponse
 from app.services import marketplace_service, trust_service
 
 trust_router = APIRouter(tags=["Trust & Reviews"])
@@ -146,6 +146,18 @@ def admin_verifications(db: Session = Depends(get_db)) -> list[VerificationClaim
     return [VerificationClaimResponse.model_validate(c) for c in claims]
 
 
+@admin_router.get(
+    "/verifications/{claim_id}/documents",
+    response_model=list[DocumentResponse],
+)
+def admin_claim_documents(
+    claim_id: uuid.UUID,
+    db: Session = Depends(get_db),
+) -> list[DocumentResponse]:
+    docs = trust_service.list_claim_documents(db, claim_id)
+    return [DocumentResponse.model_validate(d) for d in docs]
+
+
 @admin_router.patch("/verifications/{claim_id}", response_model=VerificationClaimResponse)
 def admin_decide_verification(
     claim_id: uuid.UUID,
@@ -232,6 +244,41 @@ def admin_update_report(
 def admin_audit_logs(db: Session = Depends(get_db)) -> list[AdminAuditLogItem]:
     rows = trust_service.list_recent_audit_logs(db)
     return [AdminAuditLogItem.model_validate(r) for r in rows]
+
+
+@admin_router.get("/jobs/summary")
+def admin_jobs_summary(db: Session = Depends(get_db)) -> dict:
+    """Observability endpoint for email outbox and deferred orphan-storage cleanup jobs."""
+    from sqlalchemy import func
+
+    from app.models.enums import EmailOutboxStatus
+    from app.models.outbox import EmailOutbox
+    from app.models.verification import VerificationDocument
+
+    outbox_counts = {
+        status_val: int(
+            db.scalar(select(func.count(EmailOutbox.id)).where(EmailOutbox.status == status_val)) or 0
+        )
+        for status_val in (
+            EmailOutboxStatus.PENDING.value,
+            EmailOutboxStatus.FAILED.value,
+            EmailOutboxStatus.DEAD_LETTER.value,
+            EmailOutboxStatus.SENT.value,
+        )
+    }
+    pending_orphan_deletes = int(
+        db.scalar(
+            select(func.count(VerificationDocument.id)).where(
+                VerificationDocument.deleted_at.is_not(None),
+                VerificationDocument.storage_deleted_at.is_(None),
+            )
+        )
+        or 0
+    )
+    return {
+        "email_outbox": outbox_counts,
+        "pending_orphan_deletes": pending_orphan_deletes,
+    }
 
 
 @admin_router.post("/categories", response_model=CategoryResponse, status_code=status.HTTP_201_CREATED)

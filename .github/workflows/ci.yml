@@ -42,8 +42,15 @@ jobs:
           python-version: "3.12"
       - run: pip install -r requirements.txt
       - run: alembic upgrade head
+      - run: alembic downgrade -1 && alembic upgrade head
       - run: python -m app.database.seed
       - run: pytest -v
+
+  docker-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t academicconnect-api:ci backend
 
   frontend:
     runs-on: ubuntu-latest

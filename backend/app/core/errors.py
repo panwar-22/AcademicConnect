@@ -1,7 +1,11 @@
+import logging
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+
+logger = logging.getLogger("app.errors")
 
 
 def _error_body(
@@ -51,6 +55,21 @@ def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(Exception)
     async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
         request_id = getattr(request.state, "request_id", None)
+        # Log full traceback internally with request_id (redacted by SensitiveDataFilter);
+        # never expose internal details, stack traces, or query strings to clients.
+        logger.error(
+            "Unhandled exception request_id=%s method=%s path=%s type=%s",
+            request_id,
+            request.method,
+            request.url.path,
+            type(exc).__name__,
+            exc_info=exc,
+            extra={
+                "request_id": request_id,
+                "method": request.method,
+                "path": request.url.path,
+            },
+        )
         return JSONResponse(
             status_code=500,
             content=_error_body(
