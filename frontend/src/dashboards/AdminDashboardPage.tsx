@@ -20,6 +20,10 @@ export function AdminDashboardPage() {
   const [claimDocErrors, setClaimDocErrors] = useState<Record<string, string>>({});
   const [downloadingDocId, setDownloadingDocId] = useState<string | null>(null);
   const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
+  const [userSearch, setUserSearch] = useState("");
+  const [confirmSuspendUserId, setConfirmSuspendUserId] = useState<string | null>(null);
+  const [suspendReason, setSuspendReason] = useState("");
+  const [actionError, setActionError] = useState<string | null>(null);
   const queryClient = useQueryClient();
 
   const loadClaimDocs = async (claimId: string, forceReload = false) => {
@@ -71,6 +75,11 @@ export function AdminDashboardPage() {
   };
 
   const metricsQuery = useQuery({ queryKey: ["admin", "metrics"], queryFn: adminApi.dashboard });
+  const jobsQuery = useQuery({
+    queryKey: ["admin", "jobsSummary"],
+    queryFn: adminApi.jobsSummary,
+    enabled: tab === "overview",
+  });
   const verifQuery = useQuery({
     queryKey: ["admin", "verifications"],
     queryFn: adminApi.verifications,
@@ -107,9 +116,19 @@ export function AdminDashboardPage() {
   });
 
   const toggleUser = useMutation({
-    mutationFn: ({ id, action }: { id: string; action: "SUSPEND" | "ACTIVATE" }) =>
-      adminApi.updateUserStatus(id, action, action === "SUSPEND" ? "Suspended by administrator." : undefined),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "users"] }),
+    mutationFn: ({ id, action, reason }: { id: string; action: "SUSPEND" | "ACTIVATE"; reason?: string }) =>
+      adminApi.updateUserStatus(
+        id,
+        action,
+        action === "SUSPEND" ? reason?.trim() || "Suspended by administrator." : undefined,
+      ),
+    onSuccess: () => {
+      setActionError(null);
+      setConfirmSuspendUserId(null);
+      setSuspendReason("");
+      queryClient.invalidateQueries({ queryKey: ["admin", "users"] });
+    },
+    onError: () => setActionError("Could not update user status. Please try again."),
   });
 
   const moderateReq = useMutation({
@@ -164,23 +183,90 @@ export function AdminDashboardPage() {
         ))}
       </div>
 
-      {tab === "overview" && m && (
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {[
-            ["Total Users", m.total_users],
-            ["Institutions", m.total_institutions],
-            ["Communities", m.total_communities],
-            ["Experts", m.total_experts],
-            ["Pending Verifications", m.pending_verifications],
-            ["Published Requirements", m.published_requirements],
-            ["Active Applications", m.active_applications],
-            ["Open Reports", m.open_reports],
-          ].map(([label, value]) => (
-            <div key={String(label)} className="rounded-xl border border-slate-200 bg-white p-5">
-              <p className="text-xs font-medium text-slate-500">{label}</p>
-              <p className="mt-2 text-3xl font-bold text-navy-900">{value}</p>
+      {actionError && (
+        <div
+          role="alert"
+          className="mb-4 flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          {actionError}
+        </div>
+      )}
+
+      {tab === "overview" && (
+        <div className="space-y-6">
+          {metricsQuery.isLoading && (
+            <p className="text-sm text-slate-500">Loading platform metrics…</p>
+          )}
+          {metricsQuery.isError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+            >
+              <span>Unable to load platform metrics.</span>
+              <Button variant="outline" size="sm" onClick={() => void metricsQuery.refetch()}>
+                Retry
+              </Button>
             </div>
-          ))}
+          )}
+          {m && (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+              {[
+                ["Total Users", m.total_users],
+                ["Institutions", m.total_institutions],
+                ["Communities", m.total_communities],
+                ["Experts", m.total_experts],
+                ["Pending Verifications", m.pending_verifications],
+                ["Published Requirements", m.published_requirements],
+                ["Active Applications", m.active_applications],
+                ["Open Reports", m.open_reports],
+              ].map(([label, value]) => (
+                <div key={String(label)} className="rounded-xl border border-slate-200 bg-white p-5">
+                  <p className="text-xs font-medium text-slate-500">{label}</p>
+                  <p className="mt-2 text-3xl font-bold text-navy-900">{value}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <section className="rounded-xl border border-slate-200 bg-white p-5">
+            <h2 className="text-sm font-semibold text-navy-900">
+              Background Jobs &amp; Outbox Health
+            </h2>
+            {jobsQuery.isLoading && (
+              <p className="mt-2 text-xs text-slate-500">Loading job summary…</p>
+            )}
+            {jobsQuery.isError && (
+              <div
+                role="alert"
+                className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-red-700"
+              >
+                <span>Unable to load background job summary.</span>
+                <Button variant="outline" size="sm" onClick={() => void jobsQuery.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            {jobsQuery.data && (
+              <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                {[
+                  ["Outbox Sent", jobsQuery.data.email_outbox.SENT],
+                  ["Outbox Pending", jobsQuery.data.email_outbox.PENDING],
+                  ["Outbox Failed", jobsQuery.data.email_outbox.FAILED],
+                  ["Dead Letter", jobsQuery.data.email_outbox.DEAD_LETTER],
+                  ["Orphan Cleanups", jobsQuery.data.pending_orphan_deletes],
+                ].map(([label, count]) => (
+                  <div
+                    key={String(label)}
+                    className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5"
+                  >
+                    <p className="text-[11px] font-medium text-slate-500">{label}</p>
+                    <p className="mt-1 text-xl font-bold text-navy-900">{count}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
         </div>
       )}
 
@@ -308,39 +394,115 @@ export function AdminDashboardPage() {
 
       {tab === "users" && (
         <div className="space-y-3">
-          {(usersQuery.data ?? []).map((u) => (
+          <div className="max-w-sm">
+            <label htmlFor="admin-user-search" className="sr-only">
+              Search users by name or email
+            </label>
+            <input
+              id="admin-user-search"
+              type="search"
+              placeholder="Filter users by name or email…"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              className="h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-navy-700 focus:outline-none focus:ring-2 focus:ring-navy-700/15"
+            />
+          </div>
+          {usersQuery.isLoading && <p className="text-sm text-slate-500">Loading users…</p>}
+          {usersQuery.isError && (
             <div
-              key={u.id}
-              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-4 text-sm"
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
             >
-              <div>
-                <p className="font-semibold text-navy-900">
-                  {u.full_name}{" "}
-                  <span className="font-normal text-slate-500">({u.email})</span>
-                </p>
-                <p className="mt-0.5 text-xs text-slate-500">
-                  Roles: {u.roles.join(", ")} · {u.suspended_at ? "SUSPENDED" : "ACTIVE"}
-                </p>
-              </div>
-              {u.suspended_at ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => toggleUser.mutate({ id: u.id, action: "ACTIVATE" })}
-                >
-                  Reactivate
-                </Button>
-              ) : (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => toggleUser.mutate({ id: u.id, action: "SUSPEND" })}
-                >
-                  Suspend
-                </Button>
-              )}
+              <span>Unable to load users.</span>
+              <Button variant="outline" size="sm" onClick={() => void usersQuery.refetch()}>
+                Retry
+              </Button>
             </div>
-          ))}
+          )}
+          {(usersQuery.data ?? [])
+            .filter((u) => {
+              const q = userSearch.trim().toLowerCase();
+              return !q || u.full_name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
+            })
+            .map((u) => (
+              <div
+                key={u.id}
+                className="rounded-xl border border-slate-200 bg-white p-4 text-sm"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="font-semibold text-navy-900">
+                      {u.full_name}{" "}
+                      <span className="font-normal text-slate-500">({u.email})</span>
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      Roles: {u.roles.join(", ")} · {u.suspended_at ? "SUSPENDED" : "ACTIVE"}
+                    </p>
+                  </div>
+                  {u.suspended_at ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={toggleUser.isPending}
+                      onClick={() => toggleUser.mutate({ id: u.id, action: "ACTIVATE" })}
+                    >
+                      Reactivate
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setConfirmSuspendUserId(u.id);
+                        setSuspendReason("");
+                      }}
+                    >
+                      Suspend
+                    </Button>
+                  )}
+                </div>
+                {confirmSuspendUserId === u.id && (
+                  <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+                    <label htmlFor={`suspend-reason-${u.id}`} className="sr-only">
+                      Suspension reason
+                    </label>
+                    <input
+                      id={`suspend-reason-${u.id}`}
+                      type="text"
+                      placeholder="Optional suspension reason…"
+                      value={suspendReason}
+                      onChange={(e) => setSuspendReason(e.target.value)}
+                      className="h-9 flex-1 min-w-[200px] rounded-lg border border-slate-300 px-3 text-xs"
+                    />
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="border-red-300 text-red-700 hover:bg-red-50"
+                      disabled={toggleUser.isPending}
+                      onClick={() =>
+                        toggleUser.mutate({
+                          id: u.id,
+                          action: "SUSPEND",
+                          reason: suspendReason,
+                        })
+                      }
+                    >
+                      Confirm Suspend
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setConfirmSuspendUserId(null);
+                        setSuspendReason("");
+                      }}
+                    >
+                      Cancel
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ))}
         </div>
       )}
 

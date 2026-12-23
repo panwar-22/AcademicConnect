@@ -47,8 +47,19 @@ export interface AdminAuditLogItem {
   created_at: string;
 }
 
+export interface AdminJobsSummary {
+  email_outbox: {
+    PENDING: number;
+    FAILED: number;
+    DEAD_LETTER: number;
+    SENT: number;
+  };
+  pending_orphan_deletes: number;
+}
+
 export const adminApi = {
   dashboard: () => apiRequest<AdminMetrics>("/admin/dashboard", { auth: true }),
+  jobsSummary: () => apiRequest<AdminJobsSummary>("/admin/jobs/summary", { auth: true }),
   users: () => apiRequest<AdminUserItem[]>("/admin/users", { auth: true }),
   updateUserStatus: (userId: string, action: "SUSPEND" | "ACTIVATE", reason?: string) =>
     apiRequest<AdminUserItem>(`/admin/users/${userId}/status`, {

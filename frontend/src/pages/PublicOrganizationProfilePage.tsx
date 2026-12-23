@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { Building2, Globe, GraduationCap, Lock, MapPin } from "lucide-react";
-import { Link, useParams } from "react-router-dom";
+import { Building2, Globe, Lock, MapPin } from "lucide-react";
+import { useParams } from "react-router-dom";
+import { PublicNavbar } from "@/components/shared/PublicNavbar";
 import { VerificationBadge } from "@/components/shared/VerificationBadge";
 import { organizationsApi } from "@/services/marketplaceApi";
 
@@ -14,18 +15,7 @@ export function PublicOrganizationProfilePage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-5xl items-center justify-between px-6">
-          <Link to="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-navy-800 text-white">
-              <GraduationCap className="h-5 w-5" />
-            </div>
-            <span className="text-lg font-semibold text-navy-900">
-              AcademicConnect
-            </span>
-          </Link>
-        </div>
-      </header>
+      <PublicNavbar />
 
       <main className="mx-auto max-w-5xl px-6 py-10">
         {isLoading && <p className="text-sm text-slate-600">Loading organization…</p>}

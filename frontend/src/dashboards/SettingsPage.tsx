@@ -16,13 +16,21 @@ export function SettingsPage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [resendMsg, setResendMsg] = useState<string | null>(null);
+  const [resendErr, setResendErr] = useState<string | null>(null);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [delError, setDelError] = useState<string | null>(null);
 
   const resendMutation = useMutation({
     mutationFn: () => authApi.resendVerification(user!.email),
-    onSuccess: (res) => setResendMsg(res.message),
+    onSuccess: (res) => {
+      setResendErr(null);
+      setResendMsg(res.message);
+    },
+    onError: (err) => {
+      setResendMsg(null);
+      setResendErr(err instanceof ApiError ? err.message : "Could not resend verification link.");
+    },
   });
 
   const deleteMutation = useMutation({
@@ -76,6 +84,11 @@ export function SettingsPage() {
                 <p className="mt-2 inline-flex items-center gap-1.5 text-xs text-emerald-700">
                   <CheckCircle2 className="h-3.5 w-3.5" />
                   {resendMsg}
+                </p>
+              )}
+              {resendErr && (
+                <p role="alert" className="mt-2 text-xs text-red-700">
+                  {resendErr}
                 </p>
               )}
             </div>

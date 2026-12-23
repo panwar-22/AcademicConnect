@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   Bell,
@@ -10,11 +10,13 @@ import {
   LayoutDashboard,
   LogOut,
   MailOpen,
+  Menu,
   Send,
   Settings,
   ShieldCheck,
   UserRound,
   Users,
+  X,
 } from "lucide-react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -48,6 +50,16 @@ export function DashboardLayout({
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [signingOut, setSigningOut] = useState(false);
+  const [navOpen, setNavOpen] = useState(false);
+
+  useEffect(() => {
+    if (!navOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setNavOpen(false);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [navOpen]);
 
   const notifQuery = useQuery({
     queryKey: ["notifications"],
@@ -73,16 +85,28 @@ export function DashboardLayout({
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <header className="sticky top-0 z-10 border-b border-slate-200 bg-white">
-        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-6">
-          <Link to="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-navy-800 text-white">
-              <GraduationCap className="h-5 w-5" />
-            </div>
-            <span className="text-lg font-semibold tracking-tight text-navy-900">
-              AcademicConnect
-            </span>
-          </Link>
+      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              aria-label={navOpen ? "Close dashboard menu" : "Open dashboard menu"}
+              aria-expanded={navOpen}
+              aria-controls="dashboard-nav"
+              onClick={() => setNavOpen((prev) => !prev)}
+              className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 text-slate-700 hover:bg-slate-50 lg:hidden focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-700"
+            >
+              {navOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+            </button>
+            <Link to="/" className="flex items-center gap-2.5">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-navy-800 text-white">
+                <GraduationCap className="h-5 w-5" />
+              </div>
+              <span className="text-lg font-semibold tracking-tight text-navy-900">
+                AcademicConnect
+              </span>
+            </Link>
+          </div>
           <div className="flex items-center gap-3">
             {user && (
               <span className="hidden text-sm text-slate-600 sm:inline">
@@ -96,14 +120,21 @@ export function DashboardLayout({
               onClick={handleLogout}
             >
               <LogOut className="h-4 w-4" />
-              Sign out
+              <span className="hidden sm:inline">Sign out</span>
             </Button>
           </div>
         </div>
       </header>
 
-      <div className="mx-auto grid max-w-7xl gap-8 px-6 py-8 lg:grid-cols-[230px_1fr]">
-        <aside className="space-y-1">
+      <div className="mx-auto grid max-w-7xl gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[230px_1fr] lg:gap-8 lg:py-8">
+        <aside
+          id="dashboard-nav"
+          aria-label="Dashboard navigation"
+          className={cn(
+            "space-y-1 rounded-xl border border-slate-200 bg-white p-2 lg:block lg:border-0 lg:bg-transparent lg:p-0",
+            navOpen ? "block" : "hidden",
+          )}
+        >
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -111,19 +142,23 @@ export function DashboardLayout({
                 key={item.to}
                 to={item.to}
                 end={item.end}
+                onClick={() => setNavOpen(false)}
                 className={({ isActive }) =>
                   cn(
-                    "flex items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors",
+                    "flex items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-navy-700",
                     isActive
                       ? "bg-navy-800 text-white"
-                      : "text-slate-700 hover:bg-white hover:text-navy-900",
+                      : "text-slate-700 hover:bg-slate-100 lg:hover:bg-white hover:text-navy-900",
                   )
                 }
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span className="flex-1">{item.label}</span>
                 {item.to === "/dashboard/notifications" && unreadCount > 0 && (
-                  <span className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                  <span
+                    aria-label={`${unreadCount} unread notifications`}
+                    className="rounded-full bg-emerald-600 px-1.5 py-0.5 text-[10px] font-semibold text-white"
+                  >
                     {unreadCount}
                   </span>
                 )}

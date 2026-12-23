@@ -54,7 +54,23 @@ export function InvitationsPage() {
         <section className="rounded-xl border border-slate-200 bg-white p-6">
           <h2 className="text-base font-semibold text-navy-900">Received Invitations</h2>
           <div className="mt-4 space-y-3">
-            {(receivedQuery.data ?? []).length === 0 ? (
+            {receivedQuery.isLoading && (
+              <p className="text-sm text-slate-500">Loading received invitations…</p>
+            )}
+            {receivedQuery.isError && (
+              <div
+                role="alert"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+              >
+                <span>Unable to load received invitations.</span>
+                <Button variant="outline" size="sm" onClick={() => void receivedQuery.refetch()}>
+                  Retry
+                </Button>
+              </div>
+            )}
+            {!receivedQuery.isLoading &&
+            !receivedQuery.isError &&
+            (receivedQuery.data ?? []).length === 0 ? (
               <p className="text-sm text-slate-500">No invitations received yet.</p>
             ) : (
               (receivedQuery.data ?? []).map((inv) => (
@@ -99,10 +115,14 @@ export function InvitationsPage() {
         {(orgsQuery.data ?? []).length > 0 && (
           <section className="rounded-xl border border-slate-200 bg-white p-6">
             <h2 className="text-base font-semibold text-navy-900">Sent Invitations</h2>
+            <label htmlFor="sent-inv-org" className="mt-2 block text-xs font-medium text-slate-600">
+              Select organization
+            </label>
             <select
+              id="sent-inv-org"
               value={selectedOrgId}
               onChange={(e) => setSelectedOrgId(e.target.value)}
-              className="mt-3 h-10 w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 text-sm"
+              className="mt-1.5 h-10 w-full max-w-md rounded-lg border border-slate-300 bg-white px-3 text-sm"
             >
               <option value="">Select organization…</option>
               {(orgsQuery.data ?? []).map((o) => (
@@ -113,6 +133,25 @@ export function InvitationsPage() {
             </select>
             {selectedOrgId && (
               <div className="mt-4 space-y-3">
+                {sentQuery.isLoading && (
+                  <p className="text-sm text-slate-500">Loading sent invitations…</p>
+                )}
+                {sentQuery.isError && (
+                  <div
+                    role="alert"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+                  >
+                    <span>Unable to load sent invitations.</span>
+                    <Button variant="outline" size="sm" onClick={() => void sentQuery.refetch()}>
+                      Retry
+                    </Button>
+                  </div>
+                )}
+                {!sentQuery.isLoading && !sentQuery.isError && (sentQuery.data ?? []).length === 0 && (
+                  <p className="text-sm text-slate-500">
+                    No invitations sent from this organization yet. Browse experts to invite one.
+                  </p>
+                )}
                 {(sentQuery.data ?? []).map((inv) => (
                   <div
                     key={inv.id}

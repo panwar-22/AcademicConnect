@@ -7,9 +7,12 @@ import { ApiError } from "@/services/apiClient";
 import { AdminDashboardPage } from "./AdminDashboardPage";
 
 const mockDashboard = vi.fn();
+const mockJobsSummary = vi.fn();
 const mockVerifications = vi.fn();
 const mockClaimDocuments = vi.fn();
 const mockOpenDownload = vi.fn();
+const mockUsers = vi.fn();
+const mockUpdateUserStatus = vi.fn();
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
@@ -21,14 +24,15 @@ vi.mock("@/hooks/useAuth", () => ({
 vi.mock("@/services/adminApi", () => ({
   adminApi: {
     dashboard: (...args: unknown[]) => mockDashboard(...args),
+    jobsSummary: (...args: unknown[]) => mockJobsSummary(...args),
     verifications: (...args: unknown[]) => mockVerifications(...args),
     claimDocuments: (...args: unknown[]) => mockClaimDocuments(...args),
     decideVerification: vi.fn(),
-    users: vi.fn().mockResolvedValue([]),
+    users: (...args: unknown[]) => mockUsers(...args),
     requirements: vi.fn().mockResolvedValue([]),
     reports: vi.fn().mockResolvedValue([]),
     auditLogs: vi.fn().mockResolvedValue([]),
-    updateUserStatus: vi.fn(),
+    updateUserStatus: (...args: unknown[]) => mockUpdateUserStatus(...args),
     moderateRequirement: vi.fn(),
     updateReport: vi.fn(),
   },
@@ -71,8 +75,55 @@ describe("AdminDashboardPage document viewer error handling", () => {
         evidence_summary: { note: "Uploaded registration proof" },
       },
     ]);
+    mockJobsSummary.mockReset().mockResolvedValue({
+      email_outbox: { PENDING: 2, FAILED: 1, DEAD_LETTER: 0, SENT: 9 },
+      pending_orphan_deletes: 0,
+    });
+    mockUsers.mockReset().mockResolvedValue([
+      {
+        id: "u-1",
+        full_name: "Alice Expert",
+        email: "alice@example.com",
+        roles: ["EXPERT"],
+        suspended_at: null,
+      },
+      {
+        id: "u-2",
+        full_name: "Bob College",
+        email: "bob@example.com",
+        roles: ["INSTITUTION"],
+        suspended_at: null,
+      },
+    ]);
+    mockUpdateUserStatus.mockReset().mockResolvedValue({});
     mockClaimDocuments.mockReset();
     mockOpenDownload.mockReset();
+  });
+
+  it("shows background job health summary and requires confirmation before suspending a user", async () => {
+    const user = userEvent.setup();
+    renderAdmin();
+
+    expect(await screen.findByText("Background Jobs & Outbox Health")).toBeInTheDocument();
+    expect(await screen.findByText("Outbox Sent")).toBeInTheDocument();
+    expect(screen.getByText("9")).toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Users" }));
+    expect(await screen.findByText("Alice Expert")).toBeInTheDocument();
+    expect(screen.getByText("Bob College")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Search users/i), "alice");
+    expect(screen.getByText("Alice Expert")).toBeInTheDocument();
+    expect(screen.queryByText("Bob College")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Suspend" }));
+    expect(mockUpdateUserStatus).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Suspension reason"), "Policy violation");
+    await user.click(screen.getByRole("button", { name: "Confirm Suspend" }));
+    await waitFor(() => {
+      expect(mockUpdateUserStatus).toHaveBeenCalledWith("u-1", "SUSPEND", "Policy violation");
+    });
   });
 
   it("shows safe error alert on load failure, retries cleanly, and handles download 403", async () => {

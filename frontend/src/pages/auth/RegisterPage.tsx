@@ -7,6 +7,7 @@ import { AuthShell } from "@/components/shared/AuthShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { PasswordInput } from "@/components/ui/password-input";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 import { ApiError } from "@/services/apiClient";
@@ -17,11 +18,24 @@ const registerSchema = z.object({
   email: z.string().email("Enter a valid email address."),
   password: z
     .string()
-    .min(8, "Use at least 8 characters.")
-    .refine(
-      (v) => /[A-Za-z]/.test(v) && /\d/.test(v),
-      "Include at least one letter and one number.",
-    ),
+    .superRefine((v, ctx) => {
+      if (v.length === 0) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Password is required." });
+        return;
+      }
+      if (v.length < 8) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Use at least 8 characters." });
+      }
+      if (v.length > 128) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: "Use at most 128 characters." });
+      }
+      if (!/[A-Za-z]/.test(v) || !/\d/.test(v)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "Include at least one letter and one number.",
+        });
+      }
+    }),
   initial_role: z.enum(["EXPERT", "INSTITUTION", "COMMUNITY"]),
   accept_terms: z.boolean().refine((v) => v, "Please accept the Terms of Service."),
   accept_privacy_policy: z
@@ -60,6 +74,7 @@ const ROLE_OPTIONS: {
 export function RegisterPage() {
   const { register: registerAccount } = useAuth();
   const [serverError, setServerError] = useState<string | null>(null);
+  const [passwordErrors, setPasswordErrors] = useState<string[]>([]);
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
 
   const {
@@ -84,11 +99,20 @@ export function RegisterPage() {
 
   const onSubmit = async (values: RegisterFormValues) => {
     setServerError(null);
+    setPasswordErrors([]);
     const parsed = registerSchema.safeParse(values);
     if (!parsed.success) {
+      const pwIssues: string[] = [];
       for (const issue of parsed.error.issues) {
         const field = issue.path[0] as keyof RegisterFormValues;
-        setError(field, { message: issue.message });
+        if (field === "password") {
+          pwIssues.push(issue.message);
+        } else {
+          setError(field, { message: issue.message });
+        }
+      }
+      if (pwIssues.length > 0) {
+        setPasswordErrors(pwIssues);
       }
       return;
     }
@@ -120,8 +144,8 @@ export function RegisterPage() {
             </div>
           </div>
           <p className="text-xs text-slate-500">
-            In local development, check the backend uvicorn console log for the
-            verification link.
+            Check your inbox and spam folder. In local development mode,
+            verification links appear in the backend console log.
           </p>
           <Link to="/login" className="block">
             <Button className="w-full">Go to Sign in</Button>
@@ -221,15 +245,33 @@ export function RegisterPage() {
 
         <div className="space-y-1.5">
           <Label htmlFor="password">Password</Label>
-          <Input
+          <PasswordInput
             id="password"
-            type="password"
             autoComplete="new-password"
-            placeholder="At least 8 characters with letters & numbers"
-            {...register("password")}
+            placeholder="8–128 characters with letters & numbers"
+            aria-invalid={passwordErrors.length > 0}
+            aria-describedby={
+              passwordErrors.length > 0 ? "password-hint password-errors" : "password-hint"
+            }
+            {...register("password", {
+              onChange: () => {
+                if (passwordErrors.length > 0) setPasswordErrors([]);
+              },
+            })}
           />
-          {errors.password && (
-            <p className="text-xs text-red-600">{errors.password.message}</p>
+          <p id="password-hint" className="text-xs text-slate-500">
+            Must be 8–128 characters and include at least one letter and one number.
+          </p>
+          {passwordErrors.length > 0 && (
+            <ul
+              id="password-errors"
+              role="alert"
+              className="list-disc space-y-0.5 pl-4 text-xs text-red-600"
+            >
+              {passwordErrors.map((msg) => (
+                <li key={msg}>{msg}</li>
+              ))}
+            </ul>
           )}
         </div>
 

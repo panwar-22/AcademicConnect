@@ -55,6 +55,14 @@ test.describe.serial("AcademicConnect E2E marketplace journeys", () => {
 
     await page.goto("/admin");
     await expect(page).toHaveURL(/\/login/);
+
+    // Verify responsive mobile navigation toggle on narrow viewport
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    await page.getByRole("button", { name: "Open navigation menu" }).click();
+    await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("navigation", { name: "Mobile navigation" })).toBeHidden();
   });
 
   test("expert registers, verifies email, logs in, manages profile, and is blocked from /admin", async ({
@@ -172,6 +180,7 @@ test.describe.serial("AcademicConnect E2E marketplace journeys", () => {
 
     await page.goto("/admin");
     await expect(page.getByRole("heading", { name: "Admin Console" })).toBeVisible();
+    await expect(page.getByText("Background Jobs & Outbox Health")).toBeVisible();
     await page.getByRole("button", { name: "Verifications" }).click();
     const claimCard = page.locator("div.rounded-xl", { hasText: `E2E verification ${RUN_ID}` }).first();
     await expect(claimCard).toBeVisible();

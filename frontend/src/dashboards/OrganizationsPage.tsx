@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Building2, CheckCircle2, ExternalLink, Plus } from "lucide-react";
+import { Building2, CheckCircle2, ExternalLink, Plus, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 import { DashboardLayout } from "@/components/shared/DashboardLayout";
 import { VerificationBadge } from "@/components/shared/VerificationBadge";
@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/useAuth";
 import { ApiError } from "@/services/apiClient";
 import { organizationsApi } from "@/services/marketplaceApi";
-import type { OrgKind } from "@/types/api";
+import type { OrgKind, OrgMemberRole } from "@/types/api";
 
 export function OrganizationsPage() {
   const queryClient = useQueryClient();
@@ -31,6 +31,31 @@ export function OrganizationsPage() {
   const [officialEmail, setOfficialEmail] = useState("");
   const [website, setWebsite] = useState("");
   const [description, setDescription] = useState("");
+  const [manageOrgId, setManageOrgId] = useState<string | null>(null);
+  const [memberEmail, setMemberEmail] = useState("");
+  const [memberRole, setMemberRole] = useState<OrgMemberRole>("MEMBER");
+  const [memberMsg, setMemberMsg] = useState<string | null>(null);
+  const [memberErr, setMemberErr] = useState<string | null>(null);
+
+  const membersQuery = useQuery({
+    queryKey: ["organizations", manageOrgId, "members"],
+    queryFn: () => organizationsApi.members(manageOrgId!),
+    enabled: Boolean(manageOrgId),
+  });
+
+  const addMemberMutation = useMutation({
+    mutationFn: () => organizationsApi.addMember(manageOrgId!, memberEmail.trim(), memberRole),
+    onSuccess: async () => {
+      setMemberErr(null);
+      setMemberMsg("Member added to organization.");
+      setMemberEmail("");
+      await queryClient.invalidateQueries({ queryKey: ["organizations", manageOrgId, "members"] });
+    },
+    onError: (err) => {
+      setMemberMsg(null);
+      setMemberErr(err instanceof ApiError ? err.message : "Could not add member.");
+    },
+  });
 
   const createMutation = useMutation({
     mutationFn: () =>
@@ -75,52 +100,174 @@ export function OrganizationsPage() {
     >
       <div className="space-y-6">
         <section className="space-y-3">
-          {(orgsQuery.data ?? []).map((org) => (
+          {orgsQuery.isLoading && (
+            <p className="text-sm text-slate-500">Loading your organizations…</p>
+          )}
+          {orgsQuery.isError && (
             <div
-              key={org.id}
-              className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5"
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
             >
-              <div>
-                <div className="flex items-center gap-2">
-                  <Building2 className="h-4 w-4 text-navy-800" />
-                  <h2 className="text-base font-semibold text-navy-900">
-                    {org.name}
-                  </h2>
-                  <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-                    {org.org_kind}
-                  </span>
-                  {org.my_member_role && (
-                    <span className="rounded bg-navy-800 px-2 py-0.5 text-xs font-medium text-white">
-                      {org.my_member_role}
-                    </span>
-                  )}
-                </div>
-                <p className="mt-1 text-xs text-slate-600">
-                  {org.org_type} · {org.city}, {org.state}
-                </p>
-                <div className="mt-2 flex flex-wrap gap-2">
-                  {org.verification_claims.length === 0 ? (
-                    <VerificationBadge label={org.org_kind} status="UNVERIFIED" />
-                  ) : (
-                    org.verification_claims.map((c) => (
-                      <VerificationBadge
-                        key={c.claim_type}
-                        label={c.claim_type}
-                        status={c.status}
-                      />
-                    ))
-                  )}
-                </div>
-              </div>
-              <Link
-                to={`/organizations/${org.id}`}
-                className="inline-flex items-center gap-1.5 text-sm font-medium text-navy-800 hover:underline"
-              >
-                Public preview
-                <ExternalLink className="h-4 w-4" />
-              </Link>
+              <span>Unable to load your organizations.</span>
+              <Button variant="outline" size="sm" onClick={() => void orgsQuery.refetch()}>
+                Retry
+              </Button>
             </div>
-          ))}
+          )}
+          {!orgsQuery.isLoading && !orgsQuery.isError && (orgsQuery.data ?? []).length === 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+              You haven&apos;t created or joined any organization yet. Use the form below to get started.
+            </div>
+          )}
+          {(orgsQuery.data ?? []).map((org) => {
+            const canManageMembers =
+              org.my_member_role === "OWNER" || org.my_member_role === "ADMIN";
+            const isExpanded = manageOrgId === org.id;
+            return (
+              <div
+                key={org.id}
+                className="rounded-xl border border-slate-200 bg-white p-5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Building2 className="h-4 w-4 text-navy-800" />
+                      <h2 className="text-base font-semibold text-navy-900">
+                        {org.name}
+                      </h2>
+                      <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
+                        {org.org_kind}
+                      </span>
+                      {org.my_member_role && (
+                        <span className="rounded bg-navy-800 px-2 py-0.5 text-xs font-medium text-white">
+                          {org.my_member_role}
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-600">
+                      {org.org_type} · {org.city}, {org.state}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {org.verification_claims.length === 0 ? (
+                        <VerificationBadge label={org.org_kind} status="UNVERIFIED" />
+                      ) : (
+                        org.verification_claims.map((c) => (
+                          <VerificationBadge
+                            key={c.claim_type}
+                            label={c.claim_type}
+                            status={c.status}
+                          />
+                        ))
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    {canManageMembers && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setManageOrgId(isExpanded ? null : org.id);
+                          setMemberMsg(null);
+                          setMemberErr(null);
+                        }}
+                      >
+                        <Users className="h-3.5 w-3.5" />
+                        {isExpanded ? "Hide members" : "Manage members"}
+                      </Button>
+                    )}
+                    <Link
+                      to={`/organizations/${org.id}`}
+                      className="inline-flex items-center gap-1.5 text-sm font-medium text-navy-800 hover:underline"
+                    >
+                      Public preview
+                      <ExternalLink className="h-4 w-4" />
+                    </Link>
+                  </div>
+                </div>
+
+                {isExpanded && canManageMembers && (
+                  <div className="mt-4 space-y-4 border-t border-slate-100 pt-4">
+                    {membersQuery.isLoading && (
+                      <p className="text-xs text-slate-500">Loading members…</p>
+                    )}
+                    {membersQuery.isError && (
+                      <div role="alert" className="text-xs text-red-700">
+                        Could not load members.{" "}
+                        <button
+                          type="button"
+                          className="underline"
+                          onClick={() => void membersQuery.refetch()}
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                    {(membersQuery.data ?? []).length > 0 && (
+                      <ul className="space-y-1.5 text-xs">
+                        {(membersQuery.data ?? []).map((m) => (
+                          <li
+                            key={m.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2"
+                          >
+                            <span className="font-medium text-navy-900">
+                              {m.full_name}{" "}
+                              <span className="font-normal text-slate-500">({m.email})</span>
+                            </span>
+                            <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                              {m.member_role} · {m.status}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        addMemberMutation.mutate();
+                      }}
+                      className="flex flex-wrap items-end gap-2"
+                    >
+                      <div className="flex-1 min-w-[200px] space-y-1">
+                        <Label htmlFor={`member-email-${org.id}`}>Add registered member by email</Label>
+                        <Input
+                          id={`member-email-${org.id}`}
+                          type="email"
+                          required
+                          placeholder="colleague@university.edu.in"
+                          value={memberEmail}
+                          onChange={(e) => setMemberEmail(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor={`member-role-${org.id}`}>Role</Label>
+                        <select
+                          id={`member-role-${org.id}`}
+                          value={memberRole}
+                          onChange={(e) => setMemberRole(e.target.value as OrgMemberRole)}
+                          className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
+                        >
+                          <option value="ADMIN">Admin</option>
+                          <option value="MEMBER">Member</option>
+                          <option value="AFFILIATE">Affiliate</option>
+                        </select>
+                      </div>
+                      <Button type="submit" size="sm" disabled={addMemberMutation.isPending}>
+                        {addMemberMutation.isPending ? "Adding…" : "Add member"}
+                      </Button>
+                    </form>
+                    {memberMsg && (
+                      <p className="text-xs text-emerald-700">{memberMsg}</p>
+                    )}
+                    {memberErr && (
+                      <p role="alert" className="text-xs text-red-700">{memberErr}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </section>
 
         <form

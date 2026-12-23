@@ -24,20 +24,63 @@ describe("RegisterPage", () => {
     mockRegister.mockReset();
   });
 
-  it("enforces password strength and consent checkboxes before submitting", async () => {
+  it("shows empty password error and skips API call", async () => {
     const user = userEvent.setup();
     renderRegister();
 
     await user.type(screen.getByLabelText("Full name"), "Dr. Asha Rao");
     await user.type(screen.getByLabelText("Email address"), "asha@example.com");
-    await user.type(screen.getByLabelText("Password"), "weak");
     await user.click(screen.getByRole("button", { name: "Create account" }));
 
-    expect(
-      await screen.findByText("Include at least one letter and one number."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("Password is required.")).toBeInTheDocument();
     expect(screen.getByText("Please accept the Terms of Service.")).toBeInTheDocument();
     expect(screen.getByText("Please accept the Privacy Policy.")).toBeInTheDocument();
+    expect(mockRegister).not.toHaveBeenCalled();
+  });
+
+  it("displays ALL password validation rules simultaneously without overwriting", async () => {
+    const user = userEvent.setup();
+    renderRegister();
+
+    await user.type(screen.getByLabelText("Full name"), "Dr. Asha Rao");
+    await user.type(screen.getByLabelText("Email address"), "asha@example.com");
+    await user.type(screen.getByLabelText("Password", { exact: true }), "weak");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Use at least 8 characters.");
+    expect(alert).toHaveTextContent("Include at least one letter and one number.");
+    expect(screen.getByLabelText("Password", { exact: true })).toHaveAttribute(
+      "aria-invalid",
+      "true",
+    );
+    expect(mockRegister).not.toHaveBeenCalled();
+  });
+
+  it("rejects letter-only, number-only, and overlong (>128) passwords", async () => {
+    const user = userEvent.setup();
+    renderRegister();
+    const pwInput = screen.getByLabelText("Password", { exact: true });
+    await user.type(screen.getByLabelText("Full name"), "Dr. Asha Rao");
+    await user.type(screen.getByLabelText("Email address"), "asha@example.com");
+
+    await user.type(pwInput, "onlyletters");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Include at least one letter and one number.",
+    );
+
+    await user.clear(pwInput);
+    await user.type(pwInput, "123456789");
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Include at least one letter and one number.",
+    );
+
+    await user.clear(pwInput);
+    await user.type(pwInput, `${"a".repeat(128)}1`);
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Use at most 128 characters.");
     expect(mockRegister).not.toHaveBeenCalled();
   });
 
@@ -49,7 +92,7 @@ describe("RegisterPage", () => {
     await user.click(screen.getByRole("button", { name: /Institution/i }));
     await user.type(screen.getByLabelText("Full name"), "Prof. Vikram");
     await user.type(screen.getByLabelText("Email address"), "dean@example.com");
-    await user.type(screen.getByLabelText("Password"), "StrongPass123");
+    await user.type(screen.getByLabelText("Password", { exact: true }), "StrongPass123");
     const checkboxes = screen.getAllByRole("checkbox");
     await user.click(checkboxes[0]);
     await user.click(checkboxes[1]);
@@ -66,7 +109,7 @@ describe("RegisterPage", () => {
         }),
       );
     });
-    expect(await screen.findByText("Verify your email")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Verify your email" })).toBeInTheDocument();
     expect(screen.getByText("dean@example.com")).toBeInTheDocument();
   });
 
@@ -77,7 +120,7 @@ describe("RegisterPage", () => {
 
     await user.type(screen.getByLabelText("Full name"), "Dr. Asha Rao");
     await user.type(screen.getByLabelText("Email address"), "dup@example.com");
-    await user.type(screen.getByLabelText("Password"), "StrongPass123");
+    await user.type(screen.getByLabelText("Password", { exact: true }), "StrongPass123");
     const checkboxes = screen.getAllByRole("checkbox");
     await user.click(checkboxes[0]);
     await user.click(checkboxes[1]);
