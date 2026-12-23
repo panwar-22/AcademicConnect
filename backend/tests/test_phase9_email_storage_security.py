@@ -29,10 +29,9 @@ from app.main import app
 from app.models.audit import AuditLog
 from app.models.enums import DocumentScanStatus, EmailOutboxStatus, UserRole
 from app.models.expert import ExpertProfile
-from app.models.organization import Organization
 from app.models.outbox import EmailOutbox
 from app.models.user import User, UserRoleGrant
-from app.models.verification import VerificationClaim, VerificationDocument
+from app.models.verification import VerificationDocument
 from app.services.email_outbox_service import dispatch_due_outbox
 
 VALID_PDF = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF\n"

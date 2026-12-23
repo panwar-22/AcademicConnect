@@ -1,8 +1,6 @@
-import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import CheckConstraint, DateTime, Index, Integer, String, Text, func, text
-from sqlalchemy.dialects.postgresql import UUID
 
 from app.database.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 from sqlalchemy.orm import Mapped, mapped_column

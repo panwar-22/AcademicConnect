@@ -11,8 +11,8 @@ from app.models.user import User
 from app.schemas.expert import ExpertProfilePublicResponse
 from app.schemas.marketplace import RequirementResponse
 from app.schemas.pagination import PaginatedResponse
-from app.services.expert_service import serialize_expert_public
-from app.services.marketplace_service import serialize_requirement
+from app.services.expert_service import serialize_experts_public_batch
+from app.services.marketplace_service import serialize_requirements_batch
 
 
 def _expert_tsvector():
@@ -137,7 +137,7 @@ def search_experts(
 
     offset = (page - 1) * page_size
     rows = db.execute(stmt.offset(offset).limit(page_size)).all()
-    items = [serialize_expert_public(db, expert, owner) for expert, owner in rows]
+    items = serialize_experts_public_batch(db, [(expert, owner) for expert, owner in rows])
     return PaginatedResponse.build(items=items, total=total, page=page, page_size=page_size)
 
 
@@ -224,5 +224,5 @@ def search_requirements(
 
     offset = (page - 1) * page_size
     rows = db.scalars(stmt.offset(offset).limit(page_size)).all()
-    items = [serialize_requirement(db, r) for r in rows]
+    items = serialize_requirements_batch(db, list(rows))
     return PaginatedResponse.build(items=items, total=total, page=page, page_size=page_size)

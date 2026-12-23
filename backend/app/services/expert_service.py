@@ -80,31 +80,88 @@ def serialize_expert_private(db: Session, expert: ExpertProfile, owner: User) ->
     )
 
 
+def serialize_experts_public_batch(
+    db: Session, pairs: list[tuple[ExpertProfile, User]]
+) -> list[ExpertProfilePublicResponse]:
+    """Batch-serialize public expert profiles using O(1) queries regardless of page size."""
+    if not pairs:
+        return []
+
+    expert_ids = [expert.id for expert, _ in pairs]
+    user_ids = list({owner.id for _, owner in pairs})
+
+    skills_by_expert: dict[uuid.UUID, list[SkillResponse]] = {eid: [] for eid in expert_ids}
+    skill_rows = db.execute(
+        select(ExpertSkill.expert_profile_id, Skill)
+        .join(Skill, Skill.id == ExpertSkill.skill_id)
+        .where(ExpertSkill.expert_profile_id.in_(expert_ids))
+        .order_by(Skill.name)
+    ).all()
+    for expert_id, skill in skill_rows:
+        skills_by_expert[expert_id].append(SkillResponse.model_validate(skill))
+
+    claims_by_expert: dict[uuid.UUID, list[VerificationClaim]] = {eid: [] for eid in expert_ids}
+    email_claims_by_user: dict[uuid.UUID, list[VerificationClaim]] = {uid: [] for uid in user_ids}
+    claim_rows = db.scalars(
+        select(VerificationClaim)
+        .where(
+            VerificationClaim.expert_profile_id.in_(expert_ids)
+            | (
+                VerificationClaim.subject_user_id.in_(user_ids)
+                & (VerificationClaim.claim_type == "EMAIL")
+            )
+        )
+        .order_by(VerificationClaim.claim_type)
+    ).all()
+    for claim in claim_rows:
+        if claim.expert_profile_id in claims_by_expert:
+            claims_by_expert[claim.expert_profile_id].append(claim)
+        if claim.claim_type == "EMAIL" and claim.subject_user_id in email_claims_by_user:
+            email_claims_by_user[claim.subject_user_id].append(claim)
+
+    results: list[ExpertProfilePublicResponse] = []
+    for expert, owner in pairs:
+        seen_claim_ids: set[uuid.UUID] = set()
+        merged_claims: list[VerificationClaim] = []
+        for c in claims_by_expert[expert.id] + email_claims_by_user[owner.id]:
+            if c.id not in seen_claim_ids:
+                seen_claim_ids.add(c.id)
+                merged_claims.append(c)
+        merged_claims.sort(key=lambda c: c.claim_type)
+
+        results.append(
+            ExpertProfilePublicResponse(
+                id=expert.id,
+                slug=expert.slug,
+                full_name=owner.full_name,
+                headline=expert.headline,
+                bio=expert.bio,
+                qualification=expert.qualification,
+                current_organization=expert.current_organization,
+                years_experience=expert.years_experience,
+                areas_of_expertise=expert.areas_of_expertise or [],
+                skills=skills_by_expert[expert.id],
+                city=expert.city,
+                state=expert.state,
+                work_mode=expert.work_mode,
+                expected_fee=expert.expected_fee,
+                fee_type=expert.fee_type,
+                availability_status=expert.availability_status,
+                linkedin_url=expert.linkedin_url,
+                portfolio_urls=expert.portfolio_urls or [],
+                is_public=expert.is_public,
+                verification_claims=[
+                    VerificationClaimSummary.model_validate(c) for c in merged_claims
+                ],
+                created_at=expert.created_at,
+                updated_at=expert.updated_at,
+            )
+        )
+    return results
+
+
 def serialize_expert_public(db: Session, expert: ExpertProfile, owner: User) -> ExpertProfilePublicResponse:
-    return ExpertProfilePublicResponse(
-        id=expert.id,
-        slug=expert.slug,
-        full_name=owner.full_name,
-        headline=expert.headline,
-        bio=expert.bio,
-        qualification=expert.qualification,
-        current_organization=expert.current_organization,
-        years_experience=expert.years_experience,
-        areas_of_expertise=expert.areas_of_expertise or [],
-        skills=_load_expert_skills(db, expert.id),
-        city=expert.city,
-        state=expert.state,
-        work_mode=expert.work_mode,
-        expected_fee=expert.expected_fee,
-        fee_type=expert.fee_type,
-        availability_status=expert.availability_status,
-        linkedin_url=expert.linkedin_url,
-        portfolio_urls=expert.portfolio_urls or [],
-        is_public=expert.is_public,
-        verification_claims=_load_expert_claims(db, expert),
-        created_at=expert.created_at,
-        updated_at=expert.updated_at,
-    )
+    return serialize_experts_public_batch(db, [(expert, owner)])[0]
 
 
 def get_my_expert_profile(db: Session, user: User) -> ExpertProfilePrivateResponse:

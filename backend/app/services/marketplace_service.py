@@ -129,97 +129,184 @@ def _ensure_org_can_publish(db: Session, org: Organization) -> None:
         )
 
 
-def serialize_service(db: Session, service: ExpertService) -> ServiceResponse:
-    expert = db.get(ExpertProfile, service.expert_profile_id)
-    owner = db.get(User, expert.user_id) if expert else None
-    category = db.get(Category, service.category_id)
-    skills = db.scalars(
-        select(Skill)
-        .join(ServiceSkill, ServiceSkill.skill_id == Skill.id)
-        .where(ServiceSkill.service_id == service.id)
+def serialize_services_batch(db: Session, services: list[ExpertService]) -> list[ServiceResponse]:
+    """Batch-serialize services using O(1) queries regardless of list length."""
+    if not services:
+        return []
+
+    service_ids = [s.id for s in services]
+    expert_ids = list({s.expert_profile_id for s in services})
+    category_ids = list({s.category_id for s in services})
+
+    experts = {
+        e.id: e
+        for e in db.scalars(select(ExpertProfile).where(ExpertProfile.id.in_(expert_ids))).all()
+    }
+    user_ids = list({e.user_id for e in experts.values()})
+    users = (
+        {u.id: u for u in db.scalars(select(User).where(User.id.in_(user_ids))).all()}
+        if user_ids
+        else {}
+    )
+    categories = {
+        c.id: c
+        for c in db.scalars(select(Category).where(Category.id.in_(category_ids))).all()
+    }
+
+    skills_by_service: dict[uuid.UUID, list[SkillResponse]] = {sid: [] for sid in service_ids}
+    for sid, skill in db.execute(
+        select(ServiceSkill.service_id, Skill)
+        .join(Skill, Skill.id == ServiceSkill.skill_id)
+        .where(ServiceSkill.service_id.in_(service_ids))
         .order_by(Skill.name)
-    ).all()
-    claims = db.scalars(
-        select(VerificationClaim)
-        .where(
-            (VerificationClaim.expert_profile_id == service.expert_profile_id)
-            | (
-                (VerificationClaim.subject_user_id == expert.user_id)
-                & (VerificationClaim.claim_type == "EMAIL")
+    ).all():
+        skills_by_service[sid].append(SkillResponse.model_validate(skill))
+
+    claims_by_expert: dict[uuid.UUID, list[VerificationClaim]] = {eid: [] for eid in expert_ids}
+    email_claims_by_user: dict[uuid.UUID, list[VerificationClaim]] = {uid: [] for uid in user_ids}
+    claim_pred = VerificationClaim.expert_profile_id.in_(expert_ids)
+    if user_ids:
+        claim_pred = claim_pred | (
+            VerificationClaim.subject_user_id.in_(user_ids)
+            & (VerificationClaim.claim_type == "EMAIL")
+        )
+    for claim in db.scalars(
+        select(VerificationClaim).where(claim_pred).order_by(VerificationClaim.claim_type)
+    ).all():
+        if claim.expert_profile_id in claims_by_expert:
+            claims_by_expert[claim.expert_profile_id].append(claim)
+        if claim.claim_type == "EMAIL" and claim.subject_user_id in email_claims_by_user:
+            email_claims_by_user[claim.subject_user_id].append(claim)
+
+    results: list[ServiceResponse] = []
+    for service in services:
+        expert = experts.get(service.expert_profile_id)
+        owner = users.get(expert.user_id) if expert else None
+        category = categories.get(service.category_id)
+        merged_claims: list[VerificationClaim] = []
+        if expert:
+            seen_ids: set[uuid.UUID] = set()
+            candidates = claims_by_expert.get(expert.id, []) + email_claims_by_user.get(
+                expert.user_id, []
+            )
+            for c in candidates:
+                if c.id not in seen_ids:
+                    seen_ids.add(c.id)
+                    merged_claims.append(c)
+            merged_claims.sort(key=lambda c: c.claim_type)
+
+        results.append(
+            ServiceResponse(
+                id=service.id,
+                expert_profile_id=service.expert_profile_id,
+                expert_slug=expert.slug if expert else "",
+                expert_name=owner.full_name if owner else "",
+                expert_verification_claims=[
+                    VerificationClaimSummary.model_validate(c) for c in merged_claims
+                ],
+                category_id=service.category_id,
+                category_name=category.name if category else "",
+                title=service.title,
+                description=service.description,
+                duration_text=service.duration_text,
+                expected_fee=service.expected_fee,
+                fee_type=service.fee_type,
+                city=service.city,
+                state=service.state,
+                work_mode=service.work_mode,
+                availability_note=service.availability_note,
+                status=service.status,
+                skills=skills_by_service[service.id],
+                created_at=service.created_at,
+                updated_at=service.updated_at,
             )
         )
-        .order_by(VerificationClaim.claim_type)
-    ).all() if expert else []
+    return results
 
-    return ServiceResponse(
-        id=service.id,
-        expert_profile_id=service.expert_profile_id,
-        expert_slug=expert.slug if expert else "",
-        expert_name=owner.full_name if owner else "",
-        expert_verification_claims=[VerificationClaimSummary.model_validate(c) for c in claims],
-        category_id=service.category_id,
-        category_name=category.name if category else "",
-        title=service.title,
-        description=service.description,
-        duration_text=service.duration_text,
-        expected_fee=service.expected_fee,
-        fee_type=service.fee_type,
-        city=service.city,
-        state=service.state,
-        work_mode=service.work_mode,
-        availability_note=service.availability_note,
-        status=service.status,
-        skills=[SkillResponse.model_validate(s) for s in skills],
-        created_at=service.created_at,
-        updated_at=service.updated_at,
-    )
+
+def serialize_service(db: Session, service: ExpertService) -> ServiceResponse:
+    return serialize_services_batch(db, [service])[0]
+
+
+def serialize_requirements_batch(db: Session, reqs: list[Requirement]) -> list[RequirementResponse]:
+    """Batch-serialize requirements using O(1) queries regardless of page size."""
+    if not reqs:
+        return []
+
+    req_ids = [r.id for r in reqs]
+    org_ids = list({r.organization_id for r in reqs})
+    cat_ids = list({r.category_id for r in reqs})
+
+    orgs = {
+        o.id: o
+        for o in db.scalars(select(Organization).where(Organization.id.in_(org_ids))).all()
+    }
+    categories = {
+        c.id: c
+        for c in db.scalars(select(Category).where(Category.id.in_(cat_ids))).all()
+    }
+
+    skills_by_req: dict[uuid.UUID, list[SkillResponse]] = {rid: [] for rid in req_ids}
+    for rid, skill in db.execute(
+        select(RequirementSkill.requirement_id, Skill)
+        .join(Skill, Skill.id == RequirementSkill.skill_id)
+        .where(RequirementSkill.requirement_id.in_(req_ids))
+        .order_by(Skill.name)
+    ).all():
+        skills_by_req[rid].append(SkillResponse.model_validate(skill))
+
+    claims_by_org: dict[uuid.UUID, list[VerificationClaimSummary]] = {oid: [] for oid in org_ids}
+    for claim in db.scalars(
+        select(VerificationClaim)
+        .where(VerificationClaim.organization_id.in_(org_ids))
+        .order_by(VerificationClaim.claim_type)
+    ).all():
+        if claim.organization_id in claims_by_org:
+            claims_by_org[claim.organization_id].append(
+                VerificationClaimSummary.model_validate(claim)
+            )
+
+    results: list[RequirementResponse] = []
+    for req in reqs:
+        org = orgs.get(req.organization_id)
+        category = categories.get(req.category_id)
+        results.append(
+            RequirementResponse(
+                id=req.id,
+                organization_id=req.organization_id,
+                organization_name=org.name if org else "",
+                organization_kind=org.org_kind if org else "",
+                organization_type=org.org_type if org else "",
+                organization_verification_claims=claims_by_org[req.organization_id],
+                category_id=req.category_id,
+                category_name=category.name if category else "",
+                title=req.title,
+                subject=req.subject,
+                description=req.description,
+                qualification_required=req.qualification_required,
+                min_experience_years=req.min_experience_years,
+                budget_min=req.budget_min,
+                budget_max=req.budget_max,
+                fee_type=req.fee_type,
+                city=req.city,
+                state=req.state,
+                work_mode=req.work_mode,
+                start_date=req.start_date,
+                end_date=req.end_date,
+                application_deadline=req.application_deadline,
+                positions_count=req.positions_count,
+                status=req.status,
+                published_at=req.published_at,
+                skills=skills_by_req[req.id],
+                created_at=req.created_at,
+                updated_at=req.updated_at,
+            )
+        )
+    return results
 
 
 def serialize_requirement(db: Session, req: Requirement) -> RequirementResponse:
-    org = db.get(Organization, req.organization_id)
-    category = db.get(Category, req.category_id)
-    skills = db.scalars(
-        select(Skill)
-        .join(RequirementSkill, RequirementSkill.skill_id == Skill.id)
-        .where(RequirementSkill.requirement_id == req.id)
-        .order_by(Skill.name)
-    ).all()
-    claims = db.scalars(
-        select(VerificationClaim)
-        .where(VerificationClaim.organization_id == req.organization_id)
-        .order_by(VerificationClaim.claim_type)
-    ).all()
-
-    return RequirementResponse(
-        id=req.id,
-        organization_id=req.organization_id,
-        organization_name=org.name if org else "",
-        organization_kind=org.org_kind if org else "",
-        organization_type=org.org_type if org else "",
-        organization_verification_claims=[VerificationClaimSummary.model_validate(c) for c in claims],
-        category_id=req.category_id,
-        category_name=category.name if category else "",
-        title=req.title,
-        subject=req.subject,
-        description=req.description,
-        qualification_required=req.qualification_required,
-        min_experience_years=req.min_experience_years,
-        budget_min=req.budget_min,
-        budget_max=req.budget_max,
-        fee_type=req.fee_type,
-        city=req.city,
-        state=req.state,
-        work_mode=req.work_mode,
-        start_date=req.start_date,
-        end_date=req.end_date,
-        application_deadline=req.application_deadline,
-        positions_count=req.positions_count,
-        status=req.status,
-        published_at=req.published_at,
-        skills=[SkillResponse.model_validate(s) for s in skills],
-        created_at=req.created_at,
-        updated_at=req.updated_at,
-    )
+    return serialize_requirements_batch(db, [req])[0]
 
 
 # ---- Expert Services ----
@@ -275,7 +362,7 @@ def list_my_services(db: Session, user: User) -> list[ServiceResponse]:
         )
         .order_by(ExpertService.created_at.desc())
     ).all()
-    return [serialize_service(db, s) for s in rows]
+    return serialize_services_batch(db, list(rows))
 
 
 def _get_owned_service(db: Session, service_id: uuid.UUID, user: User) -> ExpertService:
@@ -422,7 +509,7 @@ def list_my_requirements(db: Session, user: User) -> list[RequirementResponse]:
         )
         .order_by(Requirement.created_at.desc())
     ).all()
-    return [serialize_requirement(db, r) for r in rows]
+    return serialize_requirements_batch(db, list(rows))
 
 
 def update_requirement(

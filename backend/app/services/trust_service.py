@@ -19,7 +19,6 @@ from app.models.enums import (
     ApplicationStatus,
     InvitationStatus,
     OrgKind,
-    OrgMemberRole,
     ReportStatus,
     RequirementStatus,
     TokenType,

@@ -1,7 +1,6 @@
 import uuid
-from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -29,8 +28,6 @@ from app.schemas.verification import (
     VerificationClaimResponse,
 )
 from app.services import document_service
-from app.services.audit_service import record_audit_event
-from app.core.security import hash_ip
 
 documents_router = APIRouter(prefix="/documents", tags=["Documents"])
 verifications_router = APIRouter(prefix="/verifications", tags=["Verifications"])
