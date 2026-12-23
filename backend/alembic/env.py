@@ -16,6 +16,22 @@ config.set_main_option("sqlalchemy.url", settings.database_url)
 
 target_metadata = Base.metadata
 
+# Raw-SQL partial GIN expression indexes created in migration 95a7c4b70db2
+# (not declared on ORM metadata because PostgreSQL functional GIN expressions
+# are managed explicitly via migration SQL).
+MANUALLY_MANAGED_INDEXES = frozenset(
+    {
+        "ix_expert_profiles_fts",
+        "ix_requirements_fts",
+    }
+)
+
+
+def include_object(object_, name, type_, reflected, compare_to):
+    if type_ == "index" and name in MANUALLY_MANAGED_INDEXES:
+        return False
+    return True
+
 
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
@@ -25,6 +41,7 @@ def run_migrations_offline() -> None:
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
         compare_type=True,
+        include_object=include_object,
     )
     with context.begin_transaction():
         context.run_migrations()
@@ -41,6 +58,7 @@ def run_migrations_online() -> None:
             connection=connection,
             target_metadata=target_metadata,
             compare_type=True,
+            include_object=include_object,
         )
         with context.begin_transaction():
             context.run_migrations()
