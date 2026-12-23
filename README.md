@@ -44,40 +44,50 @@ academic-connect/
 ## Local Development Setup
 
 ### Prerequisites
+
 - Node.js 20+ and npm (detected: Node `v24.20.0`, npm `11.19.0`)
 - Python 3.12+ (recommended; detected: `3.14.3` — monitor native wheel compatibility)
 - Docker Desktop (for local PostgreSQL 16)
 
 ### 1. Start local PostgreSQL (development only)
+
 ```bash
 docker compose up -d postgres
 ```
 
 ### 2. Backend
+
 ```bash
 cd backend
 python -m venv .venv
+
 # Windows PowerShell:
 .\.venv\Scripts\Activate.ps1
+
 pip install -r requirements.txt
 Copy-Item .env.example .env
 uvicorn app.main:app --reload --port 8000
 ```
+
 Health check: `http://localhost:8000/api/v1/health`
+
 API docs (dev/staging only): `http://localhost:8000/docs`
 
 Run backend tests:
+
 ```bash
 pytest
 ```
 
 ### 3. Frontend
+
 ```bash
 cd frontend
 npm install
 Copy-Item .env.example .env
 npm run dev
 ```
+
 App URL: `http://localhost:5173`
 
 > **Production notice:** Console emails and local private disk storage are **strictly development-only**. Staging and production configs require real transactional email (Resend/SMTP) and private cloud object storage (S3-compatible or Cloudinary private delivery).
