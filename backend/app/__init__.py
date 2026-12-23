@@ -1,0 +1,1 @@
+"""AcademicConnect FastAPI backend package."""
