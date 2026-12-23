@@ -16,6 +16,10 @@ class StorageError(RuntimeError):
     """Raised when private object storage fails an operation."""
 
 
+class StorageDisabledError(StorageError):
+    """Raised when private storage is disabled in this environment (HTTP 503)."""
+
+
 @dataclass(frozen=True)
 class StoredObject:
     storage_key: str
@@ -207,7 +211,31 @@ class S3PrivateStorageProvider:
             raise StorageError("Failed to generate signed download URL.") from exc
 
 
+class DisabledStorageProvider:
+    """Staging-only disabled storage adapter. Always fails closed without touching disk."""
+
+    is_disabled = True
+
+    def put_private(self, storage_key: str, data: bytes, content_type: str) -> StoredObject:
+        raise StorageDisabledError("Private document storage is disabled in this environment.")
+
+    def read_private(self, storage_key: str) -> bytes:
+        raise StorageDisabledError("Private document storage is disabled in this environment.")
+
+    def delete(self, storage_key: str) -> None:
+        raise StorageDisabledError("Private document storage is disabled in this environment.")
+
+    def generate_signed_download_url(
+        self, storage_key: str, ttl_seconds: int, download_filename: str | None = None
+    ) -> str:
+        raise StorageDisabledError("Private document storage is disabled in this environment.")
+
+
 def build_storage_provider(settings: Settings) -> StorageProvider:
+    if settings.storage_provider == "disabled":
+        if settings.app_env == "production":
+            raise RuntimeError("DisabledStorageProvider cannot be used in production.")
+        return DisabledStorageProvider()
     if settings.storage_provider == "local_private":
         if settings.is_production_like:
             raise RuntimeError("LocalPrivateStorageProvider cannot be used in staging/production.")

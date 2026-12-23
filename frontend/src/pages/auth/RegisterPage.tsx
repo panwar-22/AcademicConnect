@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Building2, CheckCircle2, GraduationCap, Users } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Building2, CheckCircle2, GraduationCap, Lock, Users } from "lucide-react";
 import { useForm } from "react-hook-form";
 import { Link } from "react-router-dom";
 import { z } from "zod";
@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { PasswordInput } from "@/components/ui/password-input";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import { ApiError } from "@/services/apiClient";
+import { ApiError, fetchApiHealth } from "@/services/apiClient";
 import type { SelfAssignableRole } from "@/types/api";
 
 const registerSchema = z.object({
@@ -76,6 +76,23 @@ export function RegisterPage() {
   const [serverError, setServerError] = useState<string | null>(null);
   const [passwordErrors, setPasswordErrors] = useState<string[]>([]);
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
+  const [registrationDisabled, setRegistrationDisabled] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    fetchApiHealth()
+      .then((h) => {
+        if (active && h?.registration_enabled === false) {
+          setRegistrationDisabled(true);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: backend enforces REGISTRATION_DISABLED on submit regardless.
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const {
     register,
@@ -128,6 +145,31 @@ export function RegisterPage() {
       );
     }
   };
+
+  if (registrationDisabled) {
+    return (
+      <AuthShell
+        title="Registration is currently closed"
+        subtitle="AcademicConnect is in a restricted pre-launch staging environment."
+      >
+        <div className="space-y-4">
+          <div
+            role="status"
+            className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"
+          >
+            <Lock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+            <div>
+              Public account registration is currently disabled. If you already
+              have an invited or administrator account, please sign in below.
+            </div>
+          </div>
+          <Link to="/login" className="block">
+            <Button className="w-full">Go to Sign in</Button>
+          </Link>
+        </div>
+      </AuthShell>
+    );
+  }
 
   if (registeredEmail) {
     return (

@@ -6,10 +6,19 @@ import { ApiError } from "@/services/apiClient";
 import { RegisterPage } from "./RegisterPage";
 
 const mockRegister = vi.fn();
+const mockFetchApiHealth = vi.fn();
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({ register: mockRegister }),
 }));
+
+vi.mock("@/services/apiClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/apiClient")>();
+  return {
+    ...actual,
+    fetchApiHealth: (...args: unknown[]) => mockFetchApiHealth(...args),
+  };
+});
 
 function renderRegister() {
   return render(
@@ -22,6 +31,30 @@ function renderRegister() {
 describe("RegisterPage", () => {
   beforeEach(() => {
     mockRegister.mockReset();
+    mockFetchApiHealth.mockReset().mockResolvedValue({
+      status: "ok",
+      service: "AcademicConnect API",
+      environment: "development",
+      version: "0.1.0",
+      registration_enabled: true,
+    });
+  });
+
+  it("shows closed-registration banner when API reports registration_enabled=false", async () => {
+    mockFetchApiHealth.mockResolvedValueOnce({
+      status: "ok",
+      service: "AcademicConnect API",
+      environment: "staging",
+      version: "0.1.0",
+      registration_enabled: false,
+    });
+    renderRegister();
+
+    expect(
+      await screen.findByRole("heading", { name: "Registration is currently closed" }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Go to Sign in/i })).toHaveAttribute("href", "/login");
+    expect(screen.queryByRole("button", { name: "Create account" })).not.toBeInTheDocument();
   });
 
   it("shows empty password error and skips API call", async () => {

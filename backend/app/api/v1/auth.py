@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.adapters.email import EmailProvider
@@ -69,6 +69,11 @@ def register(
     settings: Settings = Depends(get_settings),
     email_provider: EmailProvider = Depends(get_email_provider),
 ) -> UserMeResponse:
+    if settings.is_registration_disabled:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Public registration is currently disabled.",
+        )
     return auth_service.register_user(
         db,
         payload=payload,

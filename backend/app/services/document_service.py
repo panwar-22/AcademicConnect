@@ -7,7 +7,7 @@ from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.adapters.malware import MalwareScanner
-from app.adapters.storage import StorageError, StorageProvider
+from app.adapters.storage import StorageDisabledError, StorageError, StorageProvider
 from app.core.config import Settings
 from app.core.deps import get_active_roles
 from app.core.security import hash_ip
@@ -88,6 +88,12 @@ def upload_private_document(
             {OrgMemberRole.OWNER.value, OrgMemberRole.ADMIN.value},
         )
 
+    if getattr(storage, "is_disabled", False):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document storage is temporarily disabled in this environment.",
+        )
+
     scan_result = scanner.scan_bytes(data, validated.sanitized_filename)
     if scan_result.status == DocumentScanStatus.INFECTED.value:
         record_audit_event(
@@ -105,7 +111,13 @@ def upload_private_document(
             detail="Uploaded file was rejected by malware scanning.",
         )
 
-    stored = storage.put_private(validated.storage_key, data, validated.detected_mime)
+    try:
+        stored = storage.put_private(validated.storage_key, data, validated.detected_mime)
+    except StorageDisabledError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document storage is temporarily disabled in this environment.",
+        )
     visibility = (
         DocumentVisibility.PRIVATE.value
         if purpose != DocumentPurpose.LOGO.value and purpose != DocumentPurpose.AVATAR.value
@@ -221,6 +233,11 @@ def get_authorized_document_bytes(
 
     try:
         content = storage.read_private(doc.storage_key)
+    except StorageDisabledError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document storage is temporarily disabled in this environment.",
+        )
     except FileNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document file missing.")
 
@@ -267,6 +284,11 @@ def build_authorized_download_url(
         )
         mode = "signed_url"
         expires_in = settings.signed_url_ttl_seconds
+    except StorageDisabledError:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Document storage is temporarily disabled in this environment.",
+        )
     except NotImplementedError:
         signed_url = f"{settings.api_v1_prefix}/documents/{doc.id}/download"
         mode = "proxy_stream"

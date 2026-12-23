@@ -15,6 +15,9 @@ def main() -> None:
     settings = get_settings()
     configure_logging(settings.log_level, settings.log_format)
     storage = build_storage_provider(settings)
+    if getattr(storage, "is_disabled", False):
+        print("Orphan cleanup skipped: storage provider is disabled.")
+        return
     now = datetime.now(timezone.utc)
     purged = 0
     failed = 0

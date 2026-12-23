@@ -104,7 +104,14 @@ def dispatch_outbox_ids(
     outbox_ids: list[uuid.UUID],
     email_provider: EmailProvider,
 ) -> tuple[int, int]:
-    """Dispatch specific already-committed outbox rows OUTSIDE the originating transaction."""
+    """Dispatch specific already-committed outbox rows OUTSIDE the originating transaction.
+
+    When email_provider is disabled (staging without a verified domain), rows stay PENDING
+    with attempts=0 and no retries/logs containing tokens are generated.
+    """
+    if getattr(email_provider, "is_disabled", False):
+        logger.info("Outbox dispatch skipped: email provider is disabled (queued=%s).", len(outbox_ids))
+        return 0, 0
     sent = 0
     failed = 0
     for oid in outbox_ids:
@@ -124,6 +131,9 @@ def dispatch_due_outbox(
     limit: int = 50,
 ) -> tuple[int, int]:
     """Worker/cron entry point: sends all due PENDING/FAILED outbox emails."""
+    if getattr(email_provider, "is_disabled", False):
+        logger.info("Outbox worker skipped: email provider is disabled.")
+        return 0, 0
     now = datetime.now(timezone.utc)
     rows = list(
         db.scalars(

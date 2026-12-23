@@ -6,6 +6,7 @@ export interface HealthResponse {
   service: string;
   environment: string;
   version: string;
+  registration_enabled?: boolean;
 }
 
 export interface VerificationClaimSummary {

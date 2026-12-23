@@ -17,6 +17,10 @@ class EmailDeliveryError(RuntimeError):
     """Raised when a transactional email provider fails to deliver."""
 
 
+class EmailDeliveryDisabledError(EmailDeliveryError):
+    """Raised when email delivery is attempted while EMAIL_PROVIDER='disabled'."""
+
+
 @dataclass(frozen=True)
 class EmailMessage:
     to: str
@@ -212,7 +216,22 @@ class SMTPEmailProvider:
             ) from exc
 
 
+class DisabledEmailProvider:
+    """Staging-only disabled adapter. Never sends emails or logs tokens/bodies."""
+
+    is_disabled = True
+
+    def send(self, message: EmailMessage) -> EmailSendResult:
+        raise EmailDeliveryDisabledError(
+            "Email delivery is disabled in this environment."
+        )
+
+
 def build_email_provider(settings: Settings) -> EmailProvider:
+    if settings.email_provider == "disabled":
+        if settings.app_env == "production":
+            raise RuntimeError("DisabledEmailProvider cannot be used in production.")
+        return DisabledEmailProvider()
     if settings.email_provider == "console":
         if settings.is_production_like:
             raise RuntimeError("ConsoleEmailProvider cannot be used in staging/production.")

@@ -6,8 +6,8 @@ from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 AppEnv = Literal["development", "staging", "production"]
-EmailProviderKind = Literal["console", "resend", "smtp"]
-StorageProviderKind = Literal["local_private", "s3", "cloudinary_private"]
+EmailProviderKind = Literal["console", "resend", "smtp", "disabled"]
+StorageProviderKind = Literal["local_private", "s3", "cloudinary_private", "disabled"]
 MalwareScannerKind = Literal["noop_dev", "clamav"]
 LogFormatKind = Literal["text", "json"]
 
@@ -60,6 +60,7 @@ class Settings(BaseSettings):
     cookie_csrf_name: str = "ac_csrf_token"
 
     rate_limit_enabled: bool = True
+    registration_disabled: bool | None = None
     email_verification_required_for_sensitive_actions: bool = True
     require_clean_scan_for_downloads: bool = False
 
@@ -107,6 +108,14 @@ class Settings(BaseSettings):
         return self.app_env in ("staging", "production")
 
     @property
+    def is_registration_disabled(self) -> bool:
+        if self.registration_disabled is not None:
+            return self.registration_disabled
+        # Secure-by-default: disable public registration in staging and production
+        # unless explicitly enabled (REGISTRATION_DISABLED=false).
+        return self.app_env in ("staging", "production")
+
+    @property
     def enforces_clean_scan(self) -> bool:
         return self.is_production_like or self.require_clean_scan_for_downloads
 
@@ -120,6 +129,17 @@ class Settings(BaseSettings):
     def validate_production_safety(self) -> "Settings":
         """Fail fast if development-only adapters, weak secrets, or unsafe URLs are used in staging/prod."""
         if self.is_production_like:
+            if self.app_env == "production":
+                if self.email_provider == "disabled":
+                    raise ValueError(
+                        "EMAIL_PROVIDER='disabled' is forbidden in production. "
+                        "Configure 'resend' or 'smtp'."
+                    )
+                if self.storage_provider == "disabled":
+                    raise ValueError(
+                        "STORAGE_PROVIDER='disabled' is forbidden in production. "
+                        "Configure 's3' (AWS S3 / Cloudflare R2 / MinIO)."
+                    )
             if self.email_provider == "console":
                 raise ValueError(
                     "EMAIL_PROVIDER='console' is forbidden in staging/production. "

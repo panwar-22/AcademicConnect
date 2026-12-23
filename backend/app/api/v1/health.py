@@ -3,7 +3,7 @@ from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from app.core.config import get_settings
+from app.core.config import Settings, get_settings
 from app.database.session import get_db
 
 router = APIRouter(tags=["System"])
@@ -14,6 +14,7 @@ class HealthResponse(BaseModel):
     service: str
     environment: str
     version: str
+    registration_enabled: bool = True
 
 
 class ReadinessResponse(BaseModel):
@@ -22,13 +23,13 @@ class ReadinessResponse(BaseModel):
 
 
 @router.get("/health", response_model=HealthResponse, summary="Liveness health check")
-def health_check() -> HealthResponse:
-    settings = get_settings()
+def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
     return HealthResponse(
         status="ok",
         service=settings.app_name,
         environment=settings.app_env,
         version=settings.app_version,
+        registration_enabled=not settings.is_registration_disabled,
     )
 
 
