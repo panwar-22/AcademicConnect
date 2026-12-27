@@ -38,7 +38,11 @@ from app.schemas.collaboration import (
     NotificationResponse,
 )
 from app.services.audit_service import record_audit_event
-from app.services.organization_service import get_active_membership, require_org_role
+from app.services.organization_service import (
+    get_active_membership,
+    require_org_role,
+    resolve_org_notification_recipient,
+)
 
 ACTIVE_APP_STATUSES = {
     ApplicationStatus.PENDING.value,
@@ -297,7 +301,7 @@ def apply_to_requirement(
 
     outbox_id = _notify(
         db,
-        user_id=req.created_by_user_id,
+        user_id=resolve_org_notification_recipient(db, req.organization_id, req.created_by_user_id),
         notification_type="APPLICATION_RECEIVED",
         title="New application received",
         body=f"{user.full_name} applied to '{req.title}' (attempt #{application.attempt_number}).",
@@ -394,7 +398,9 @@ def update_application_status(
             )
         app_row.status = ApplicationStatus.WITHDRAWN.value
         app_row.withdrawn_at = now
-        notify_target = req.created_by_user_id
+        notify_target = resolve_org_notification_recipient(
+            db, req.organization_id, req.created_by_user_id
+        )
         notif_title = "Application withdrawn"
         notif_body = f"{user.full_name} withdrew their application for '{req.title}'."
     else:

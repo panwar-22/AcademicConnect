@@ -73,6 +73,10 @@ class OrganizationMemberAddRequest(BaseModel):
     member_role: OrgMemberRole = OrgMemberRole.MEMBER
 
 
+class OrganizationMemberUpdateRequest(BaseModel):
+    member_role: OrgMemberRole
+
+
 class OrganizationMemberResponse(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID

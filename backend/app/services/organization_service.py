@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -25,6 +25,7 @@ from app.schemas.organization import (
     OrganizationCreateRequest,
     OrganizationMemberAddRequest,
     OrganizationMemberResponse,
+    OrganizationMemberUpdateRequest,
     OrganizationPrivateResponse,
     OrganizationPublicResponse,
     OrganizationUpdateRequest,
@@ -301,6 +302,59 @@ def list_organization_members(
     ]
 
 
+_PRIVILEGED_MEMBER_ROLES = {OrgMemberRole.OWNER.value, OrgMemberRole.ADMIN.value}
+
+
+def _actor_is_owner_or_platform_admin(db: Session, org_id: uuid.UUID, actor: User) -> bool:
+    if UserRole.PLATFORM_ADMIN.value in set(get_active_roles(db, actor.id)):
+        return True
+    membership = get_active_membership(db, org_id, actor.id)
+    return membership is not None and membership.member_role == OrgMemberRole.OWNER.value
+
+
+def _active_owner_count(db: Session, org_id: uuid.UUID) -> int:
+    return int(
+        db.scalar(
+            select(func.count(OrganizationMember.id)).where(
+                OrganizationMember.organization_id == org_id,
+                OrganizationMember.member_role == OrgMemberRole.OWNER.value,
+                OrganizationMember.status == OrgMemberStatus.ACTIVE.value,
+            )
+        )
+        or 0
+    )
+
+
+def resolve_org_notification_recipient(
+    db: Session, org_id: uuid.UUID, preferred_user_id: uuid.UUID
+) -> uuid.UUID:
+    """Return preferred creator if still active OWNER/ADMIN; otherwise an active OWNER or ADMIN."""
+    preferred_membership = get_active_membership(db, org_id, preferred_user_id)
+    if preferred_membership is not None and preferred_membership.member_role in _PRIVILEGED_MEMBER_ROLES:
+        return preferred_user_id
+    fallback_owner = db.scalar(
+        select(OrganizationMember.user_id)
+        .where(
+            OrganizationMember.organization_id == org_id,
+            OrganizationMember.member_role == OrgMemberRole.OWNER.value,
+            OrganizationMember.status == OrgMemberStatus.ACTIVE.value,
+        )
+        .order_by(OrganizationMember.created_at.asc())
+    )
+    if fallback_owner is not None:
+        return fallback_owner
+    fallback_admin = db.scalar(
+        select(OrganizationMember.user_id)
+        .where(
+            OrganizationMember.organization_id == org_id,
+            OrganizationMember.member_role == OrgMemberRole.ADMIN.value,
+            OrganizationMember.status == OrgMemberStatus.ACTIVE.value,
+        )
+        .order_by(OrganizationMember.created_at.asc())
+    )
+    return fallback_admin if fallback_admin is not None else preferred_user_id
+
+
 def add_organization_member(
     db: Session,
     *,
@@ -311,7 +365,14 @@ def add_organization_member(
     client_ip: str | None,
     request_id: str | None,
 ) -> OrganizationMemberResponse:
-    require_org_role(db, org_id, actor, {OrgMemberRole.OWNER.value, OrgMemberRole.ADMIN.value})
+    require_org_role(db, org_id, actor, _PRIVILEGED_MEMBER_ROLES)
+    if payload.member_role.value in _PRIVILEGED_MEMBER_ROLES and not _actor_is_owner_or_platform_admin(
+        db, org_id, actor
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an organization owner can grant OWNER or ADMIN roles.",
+        )
     target_user = db.scalar(
         select(User).where(User.email == str(payload.email).strip().lower(), User.deleted_at.is_(None))
     )
@@ -363,3 +424,124 @@ def add_organization_member(
         status=member.status,
         joined_at=member.joined_at,
     )
+
+
+def update_organization_member(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    member_id: uuid.UUID,
+    actor: User,
+    payload: OrganizationMemberUpdateRequest,
+    settings: Settings,
+    client_ip: str | None,
+    request_id: str | None,
+) -> OrganizationMemberResponse:
+    require_org_role(db, org_id, actor, _PRIVILEGED_MEMBER_ROLES)
+    db.execute(select(Organization.id).where(Organization.id == org_id).with_for_update())
+    # Re-check actor's membership after acquiring the org row lock.
+    require_org_role(db, org_id, actor, _PRIVILEGED_MEMBER_ROLES)
+    member = db.get(OrganizationMember, member_id)
+    if (
+        member is None
+        or member.organization_id != org_id
+        or member.status == OrgMemberStatus.REMOVED.value
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found.")
+
+    new_role = payload.member_role.value
+    if (
+        member.member_role in _PRIVILEGED_MEMBER_ROLES or new_role in _PRIVILEGED_MEMBER_ROLES
+    ) and not _actor_is_owner_or_platform_admin(db, org_id, actor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an organization owner can manage OWNER or ADMIN roles.",
+        )
+    if (
+        member.member_role == OrgMemberRole.OWNER.value
+        and member.status == OrgMemberStatus.ACTIVE.value
+        and new_role != OrgMemberRole.OWNER.value
+        and _active_owner_count(db, org_id) <= 1
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An organization must have at least one active owner.",
+        )
+
+    old_role = member.member_role
+    member.member_role = new_role
+    record_audit_event(
+        db,
+        actor_user_id=actor.id,
+        action="ORGANIZATION_MEMBER_ROLE_UPDATED",
+        target_type="ORGANIZATION",
+        target_id=org_id,
+        metadata={"member_id": str(member.id), "from": old_role, "to": new_role},
+        ip_hash=hash_ip(client_ip, settings.jwt_secret_key),
+        request_id=request_id,
+    )
+    db.commit()
+    db.refresh(member)
+    target_user = db.get(User, member.user_id)
+    return OrganizationMemberResponse(
+        id=member.id,
+        user_id=member.user_id,
+        full_name=target_user.full_name if target_user else "",
+        email=target_user.email if target_user else "",
+        member_role=member.member_role,
+        status=member.status,
+        joined_at=member.joined_at,
+    )
+
+
+def remove_organization_member(
+    db: Session,
+    *,
+    org_id: uuid.UUID,
+    member_id: uuid.UUID,
+    actor: User,
+    settings: Settings,
+    client_ip: str | None,
+    request_id: str | None,
+) -> None:
+    require_org_role(db, org_id, actor, _PRIVILEGED_MEMBER_ROLES)
+    db.execute(select(Organization.id).where(Organization.id == org_id).with_for_update())
+    # Re-check actor's membership after acquiring the org row lock.
+    require_org_role(db, org_id, actor, _PRIVILEGED_MEMBER_ROLES)
+    member = db.get(OrganizationMember, member_id)
+    if (
+        member is None
+        or member.organization_id != org_id
+        or member.status == OrgMemberStatus.REMOVED.value
+    ):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Member not found.")
+
+    if member.member_role in _PRIVILEGED_MEMBER_ROLES and not _actor_is_owner_or_platform_admin(
+        db, org_id, actor
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only an organization owner can remove an OWNER or ADMIN.",
+        )
+    if (
+        member.member_role == OrgMemberRole.OWNER.value
+        and member.status == OrgMemberStatus.ACTIVE.value
+        and _active_owner_count(db, org_id) <= 1
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An organization must have at least one active owner.",
+        )
+
+    member.status = OrgMemberStatus.REMOVED.value
+    record_audit_event(
+        db,
+        actor_user_id=actor.id,
+        action="ORGANIZATION_MEMBER_REMOVED",
+        target_type="ORGANIZATION",
+        target_id=org_id,
+        metadata={"member_id": str(member.id), "member_role": member.member_role},
+        ip_hash=hash_ip(client_ip, settings.jwt_secret_key),
+        request_id=request_id,
+    )
+    db.commit()

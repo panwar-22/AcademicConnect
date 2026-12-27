@@ -104,6 +104,17 @@ export const organizationsApi = {
       auth: true,
       body: JSON.stringify({ email, member_role }),
     }),
+  updateMember: (orgId: string, memberId: string, member_role: OrgMemberRole) =>
+    apiRequest<OrganizationMember>(`/organizations/${orgId}/members/${memberId}`, {
+      method: "PATCH",
+      auth: true,
+      body: JSON.stringify({ member_role }),
+    }),
+  removeMember: (orgId: string, memberId: string) =>
+    apiRequest<MessageResponse>(`/organizations/${orgId}/members/${memberId}`, {
+      method: "DELETE",
+      auth: true,
+    }),
   publicProfile: (identifier: string) =>
     apiRequest<OrganizationPublic>(`/organizations/${encodeURIComponent(identifier)}`),
 };

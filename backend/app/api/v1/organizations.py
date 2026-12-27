@@ -7,10 +7,12 @@ from app.core.config import Settings, get_settings
 from app.core.deps import get_client_ip, get_current_user, get_request_id
 from app.database.session import get_db
 from app.models.user import User
+from app.schemas.auth import MessageResponse
 from app.schemas.organization import (
     OrganizationCreateRequest,
     OrganizationMemberAddRequest,
     OrganizationMemberResponse,
+    OrganizationMemberUpdateRequest,
     OrganizationPrivateResponse,
     OrganizationPublicResponse,
     OrganizationUpdateRequest,
@@ -93,6 +95,49 @@ def add_member(
         client_ip=get_client_ip(request),
         request_id=get_request_id(request),
     )
+
+
+@router.patch("/{org_id}/members/{member_id}", response_model=OrganizationMemberResponse)
+def update_member(
+    org_id: uuid.UUID,
+    member_id: uuid.UUID,
+    payload: OrganizationMemberUpdateRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> OrganizationMemberResponse:
+    return organization_service.update_organization_member(
+        db,
+        org_id=org_id,
+        member_id=member_id,
+        actor=current_user,
+        payload=payload,
+        settings=settings,
+        client_ip=get_client_ip(request),
+        request_id=get_request_id(request),
+    )
+
+
+@router.delete("/{org_id}/members/{member_id}", response_model=MessageResponse)
+def remove_member(
+    org_id: uuid.UUID,
+    member_id: uuid.UUID,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> MessageResponse:
+    organization_service.remove_organization_member(
+        db,
+        org_id=org_id,
+        member_id=member_id,
+        actor=current_user,
+        settings=settings,
+        client_ip=get_client_ip(request),
+        request_id=get_request_id(request),
+    )
+    return MessageResponse(message="Member removed from organization.")
 
 
 @router.get("/{identifier}", response_model=OrganizationPublicResponse)

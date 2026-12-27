@@ -57,6 +57,36 @@ export function OrganizationsPage() {
     },
   });
 
+  const updateMemberMutation = useMutation({
+    mutationFn: ({ orgId, memberId, role }: { orgId: string; memberId: string; role: OrgMemberRole }) =>
+      organizationsApi.updateMember(orgId, memberId, role),
+    onSuccess: async () => {
+      setMemberErr(null);
+      setMemberMsg("Member role updated.");
+      await queryClient.invalidateQueries({ queryKey: ["organizations", manageOrgId, "members"] });
+      await queryClient.invalidateQueries({ queryKey: ["organizations", "me"] });
+    },
+    onError: (err) => {
+      setMemberMsg(null);
+      setMemberErr(err instanceof ApiError ? err.message : "Could not update member role.");
+    },
+  });
+
+  const removeMemberMutation = useMutation({
+    mutationFn: ({ orgId, memberId }: { orgId: string; memberId: string }) =>
+      organizationsApi.removeMember(orgId, memberId),
+    onSuccess: async () => {
+      setMemberErr(null);
+      setMemberMsg("Member removed from organization.");
+      await queryClient.invalidateQueries({ queryKey: ["organizations", manageOrgId, "members"] });
+      await queryClient.invalidateQueries({ queryKey: ["organizations", "me"] });
+    },
+    onError: (err) => {
+      setMemberMsg(null);
+      setMemberErr(err instanceof ApiError ? err.message : "Could not remove member.");
+    },
+  });
+
   const createMutation = useMutation({
     mutationFn: () =>
       organizationsApi.create({
@@ -205,20 +235,65 @@ export function OrganizationsPage() {
                     )}
                     {(membersQuery.data ?? []).length > 0 && (
                       <ul className="space-y-1.5 text-xs">
-                        {(membersQuery.data ?? []).map((m) => (
-                          <li
-                            key={m.id}
-                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2"
-                          >
-                            <span className="font-medium text-navy-900">
-                              {m.full_name}{" "}
-                              <span className="font-normal text-slate-500">({m.email})</span>
-                            </span>
-                            <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
-                              {m.member_role} · {m.status}
-                            </span>
-                          </li>
-                        ))}
+                        {(membersQuery.data ?? []).map((m) => {
+                          const isOwner = org.my_member_role === "OWNER";
+                          const targetIsPrivileged =
+                            m.member_role === "OWNER" || m.member_role === "ADMIN";
+                          const canModify = isOwner || !targetIsPrivileged;
+                          return (
+                            <li
+                              key={m.id}
+                              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 px-3 py-2"
+                            >
+                              <span className="font-medium text-navy-900">
+                                {m.full_name}{" "}
+                                <span className="font-normal text-slate-500">({m.email})</span>
+                              </span>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {canModify ? (
+                                  <>
+                                    <select
+                                      aria-label={`Role for ${m.full_name}`}
+                                      value={m.member_role}
+                                      disabled={updateMemberMutation.isPending}
+                                      onChange={(e) =>
+                                        updateMemberMutation.mutate({
+                                          orgId: org.id,
+                                          memberId: m.id,
+                                          role: e.target.value as OrgMemberRole,
+                                        })
+                                      }
+                                      className="h-8 rounded border border-slate-300 bg-white px-2 text-xs"
+                                    >
+                                      {isOwner && <option value="OWNER">Owner</option>}
+                                      {isOwner && <option value="ADMIN">Admin</option>}
+                                      <option value="MEMBER">Member</option>
+                                      <option value="AFFILIATE">Affiliate</option>
+                                    </select>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={removeMemberMutation.isPending}
+                                      onClick={() =>
+                                        removeMemberMutation.mutate({
+                                          orgId: org.id,
+                                          memberId: m.id,
+                                        })
+                                      }
+                                    >
+                                      Remove
+                                    </Button>
+                                  </>
+                                ) : (
+                                  <span className="rounded bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                                    {m.member_role} · {m.status}
+                                  </span>
+                                )}
+                              </div>
+                            </li>
+                          );
+                        })}
                       </ul>
                     )}
 
@@ -248,7 +323,8 @@ export function OrganizationsPage() {
                           onChange={(e) => setMemberRole(e.target.value as OrgMemberRole)}
                           className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm"
                         >
-                          <option value="ADMIN">Admin</option>
+                          {org.my_member_role === "OWNER" && <option value="OWNER">Owner</option>}
+                          {org.my_member_role === "OWNER" && <option value="ADMIN">Admin</option>}
                           <option value="MEMBER">Member</option>
                           <option value="AFFILIATE">Affiliate</option>
                         </select>
