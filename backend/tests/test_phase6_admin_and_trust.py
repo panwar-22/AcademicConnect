@@ -208,7 +208,6 @@ def test_phase6_admin_rbac_verification_suspension_and_reviews(_deps) -> None:
                 "/api/v1/reviews",
                 headers=h_org,
                 json={
-                    "expert_profile_id": exp["id"],
                     "application_id": app_row["id"],
                     "rating": 5,
                     "comment": "Too early",
@@ -225,7 +224,6 @@ def test_phase6_admin_rbac_verification_suspension_and_reviews(_deps) -> None:
             "/api/v1/reviews",
             headers=h_org,
             json={
-                "expert_profile_id": exp["id"],
                 "application_id": app_row["id"],
                 "rating": 5,
                 "comment": "Excellent instructor!",

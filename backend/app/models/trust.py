@@ -34,6 +34,42 @@ class Review(Base, UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin):
         ),
         Index("ix_reviews_expert", "expert_profile_id"),
         Index("ix_reviews_org", "organization_id"),
+        Index(
+            "uq_reviews_application_id_expert_profile_id",
+            "application_id",
+            "expert_profile_id",
+            unique=True,
+            postgresql_where=text(
+                "application_id IS NOT NULL AND expert_profile_id IS NOT NULL AND deleted_at IS NULL"
+            ),
+        ),
+        Index(
+            "uq_reviews_application_id_organization_id",
+            "application_id",
+            "organization_id",
+            unique=True,
+            postgresql_where=text(
+                "application_id IS NOT NULL AND organization_id IS NOT NULL AND deleted_at IS NULL"
+            ),
+        ),
+        Index(
+            "uq_reviews_invitation_id_expert_profile_id",
+            "invitation_id",
+            "expert_profile_id",
+            unique=True,
+            postgresql_where=text(
+                "invitation_id IS NOT NULL AND expert_profile_id IS NOT NULL AND deleted_at IS NULL"
+            ),
+        ),
+        Index(
+            "uq_reviews_invitation_id_organization_id",
+            "invitation_id",
+            "organization_id",
+            unique=True,
+            postgresql_where=text(
+                "invitation_id IS NOT NULL AND organization_id IS NOT NULL AND deleted_at IS NULL"
+            ),
+        ),
     )
 
     reviewer_user_id: Mapped[uuid.UUID] = mapped_column(

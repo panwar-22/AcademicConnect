@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
 from sqlalchemy import func, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.email import EmailProvider
@@ -19,6 +20,7 @@ from app.models.enums import (
     ApplicationStatus,
     InvitationStatus,
     OrgKind,
+    OrgMemberRole,
     ReportStatus,
     RequirementStatus,
     TokenType,
@@ -59,7 +61,12 @@ def create_review(
     payload: ReviewCreateRequest,
 ) -> ReviewResponse:
     if payload.application_id is not None:
-        app_row = db.get(Application, payload.application_id)
+        app_row = db.scalar(
+            select(Application).where(
+                Application.id == payload.application_id,
+                Application.deleted_at.is_(None),
+            )
+        )
         if app_row is None or app_row.status != ApplicationStatus.ACCEPTED.value:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -69,27 +76,45 @@ def create_review(
         exp = db.get(ExpertProfile, app_row.expert_profile_id)
         if req is None or exp is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collaboration missing.")
-        is_expert = exp.user_id == reviewer.id
-        is_org_member = get_active_membership(db, req.organization_id, reviewer.id) is not None
-        if not (is_expert or is_org_member):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not part of this collaboration.")
+        org_id = req.organization_id
+        expert_id = exp.id
     else:
-        inv = db.get(Invitation, payload.invitation_id)
+        inv = db.scalar(
+            select(Invitation).where(
+                Invitation.id == payload.invitation_id,
+                Invitation.deleted_at.is_(None),
+            )
+        )
         if inv is None or inv.status != InvitationStatus.ACCEPTED.value:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Reviews are allowed only after an ACCEPTED collaboration.",
             )
         exp = db.get(ExpertProfile, inv.expert_profile_id)
-        is_expert = exp is not None and exp.user_id == reviewer.id
-        is_org_member = get_active_membership(db, inv.organization_id, reviewer.id) is not None
-        if not (is_expert or is_org_member):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not part of this collaboration.")
+        if exp is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collaboration missing.")
+        org_id = inv.organization_id
+        expert_id = exp.id
+
+    member = get_active_membership(db, org_id, reviewer.id)
+    is_expert = exp.user_id == reviewer.id
+    is_org = member is not None and member.member_role in {
+        OrgMemberRole.OWNER.value,
+        OrgMemberRole.ADMIN.value,
+    }
+    if is_expert == is_org:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot review this collaboration.",
+        )
+
+    subject_expert_id = None if is_expert else expert_id
+    subject_org_id = org_id if is_expert else None
 
     review = Review(
         reviewer_user_id=reviewer.id,
-        expert_profile_id=payload.expert_profile_id,
-        organization_id=payload.organization_id,
+        expert_profile_id=subject_expert_id,
+        organization_id=subject_org_id,
         application_id=payload.application_id,
         invitation_id=payload.invitation_id,
         rating=payload.rating,
@@ -97,7 +122,14 @@ def create_review(
         is_public=True,
     )
     db.add(review)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You have already reviewed this collaboration.",
+        )
     db.refresh(review)
     return ReviewResponse(
         id=review.id,

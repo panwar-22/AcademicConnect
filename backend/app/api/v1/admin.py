@@ -12,6 +12,7 @@ from app.core.deps import (
     get_email_provider,
     get_request_id,
     require_roles,
+    require_verified_email,
 )
 from app.database.session import get_db
 from app.models.enums import UserRole
@@ -53,7 +54,7 @@ admin_router = APIRouter(
 @trust_router.post("/reviews", response_model=ReviewResponse, status_code=status.HTTP_201_CREATED)
 def create_review(
     payload: ReviewCreateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_verified_email),
     db: Session = Depends(get_db),
 ) -> ReviewResponse:
     return trust_service.create_review(db, reviewer=current_user, payload=payload)

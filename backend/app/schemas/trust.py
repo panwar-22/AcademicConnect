@@ -7,8 +7,8 @@ from app.models.enums import ReportStatus, ReportTargetType, VerificationStatus
 
 
 class ReviewCreateRequest(BaseModel):
-    expert_profile_id: uuid.UUID | None = None
-    organization_id: uuid.UUID | None = None
+    model_config = ConfigDict(extra="forbid")
+
     application_id: uuid.UUID | None = None
     invitation_id: uuid.UUID | None = None
     rating: int = Field(ge=1, le=5)
@@ -16,8 +16,6 @@ class ReviewCreateRequest(BaseModel):
 
     @model_validator(mode="after")
     def check_xor(self) -> "ReviewCreateRequest":
-        if (self.expert_profile_id is not None) == (self.organization_id is not None):
-            raise ValueError("Provide exactly one of expert_profile_id or organization_id.")
         if (self.application_id is not None) == (self.invitation_id is not None):
             raise ValueError("Provide exactly one of application_id or invitation_id.")
         return self
