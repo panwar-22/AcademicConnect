@@ -84,13 +84,24 @@ export function PublicExpertProfilePage() {
               </div>
 
               <div className="mt-4 flex flex-wrap gap-2">
-                {data.verification_claims.map((c) => (
-                  <VerificationBadge
-                    key={c.claim_type}
-                    label={c.claim_type}
-                    status={c.status}
-                  />
-                ))}
+                {(() => {
+                  const verified = data.verification_claims.filter((c) => c.status === "VERIFIED");
+                  const nonEmailVerified = verified.filter((c) => c.claim_type !== "EMAIL");
+                  return (
+                    <>
+                      {nonEmailVerified.length === 0 && (
+                        <VerificationBadge label="EXPERT" status="UNVERIFIED" />
+                      )}
+                      {verified.map((c) => (
+                        <VerificationBadge
+                          key={c.claim_type}
+                          label={c.claim_type}
+                          status={c.status}
+                        />
+                      ))}
+                    </>
+                  );
+                })()}
               </div>
 
               {data.bio && (

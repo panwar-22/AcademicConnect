@@ -1,13 +1,15 @@
 import uuid
 from datetime import date
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.models.enums import RequirementStatus, ServiceStatus
+from app.models.enums import RequirementStatus, ServiceStatus, VerificationStatus
 from app.models.expert import ExpertProfile, ExpertSkill
 from app.models.marketplace import ExpertService, Requirement, RequirementSkill
+from app.models.organization import Organization
 from app.models.user import User
+from app.models.verification import VerificationClaim
 from app.schemas.expert import ExpertProfilePublicResponse
 from app.schemas.marketplace import RequirementResponse
 from app.schemas.pagination import PaginatedResponse
@@ -160,9 +162,20 @@ def search_requirements(
     page: int = 1,
     page_size: int = 12,
 ) -> PaginatedResponse[RequirementResponse]:
-    stmt = select(Requirement).where(
-        Requirement.deleted_at.is_(None),
-        Requirement.status == RequirementStatus.PUBLISHED.value,
+    verified_org = exists().where(
+        VerificationClaim.organization_id == Requirement.organization_id,
+        VerificationClaim.claim_type == Organization.org_kind,
+        VerificationClaim.status == VerificationStatus.VERIFIED.value,
+    )
+    stmt = (
+        select(Requirement)
+        .join(Organization, Organization.id == Requirement.organization_id)
+        .where(
+            Requirement.deleted_at.is_(None),
+            Requirement.status == RequirementStatus.PUBLISHED.value,
+            Organization.deleted_at.is_(None),
+            verified_org,
+        )
     )
 
     ts_query = None

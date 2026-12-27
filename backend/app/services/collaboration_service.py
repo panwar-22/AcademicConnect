@@ -218,6 +218,30 @@ def apply_to_requirement(
             detail="Published requirement not found.",
         )
 
+    org = db.scalar(
+        select(Organization).where(
+            Organization.id == req.organization_id,
+            Organization.deleted_at.is_(None),
+        )
+    )
+    if org is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Published requirement not found.",
+        )
+    verified_org_claim = db.scalar(
+        select(VerificationClaim.id).where(
+            VerificationClaim.organization_id == org.id,
+            VerificationClaim.claim_type == org.org_kind,
+            VerificationClaim.status == VerificationStatus.VERIFIED.value,
+        )
+    )
+    if verified_org_claim is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This organization is not currently verified to accept applications.",
+        )
+
     if get_active_membership(db, req.organization_id, user.id) is not None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,

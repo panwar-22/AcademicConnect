@@ -1,14 +1,22 @@
 import uuid
 
+from datetime import datetime, timezone
+
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.deps import get_active_roles
 from app.core.security import hash_ip
 from app.core.slug import build_unique_slug
-from app.models.enums import OrgKind, OrgMemberRole, OrgMemberStatus, UserRole
+from app.models.enums import (
+    OrgKind,
+    OrgMemberRole,
+    OrgMemberStatus,
+    UserRole,
+    VerificationStatus,
+)
 from app.models.organization import Organization, OrganizationMember
 from app.models.user import User, UserRoleGrant
 from app.models.verification import VerificationClaim
@@ -24,12 +32,16 @@ from app.schemas.organization import (
 from app.services.audit_service import record_audit_event
 
 
-def _load_org_claims(db: Session, org_id: uuid.UUID) -> list[VerificationClaimSummary]:
-    rows = db.scalars(
-        select(VerificationClaim)
-        .where(VerificationClaim.organization_id == org_id)
-        .order_by(VerificationClaim.claim_type)
-    ).all()
+_SENSITIVE_ORG_IDENTITY_FIELDS = ("name", "org_type", "website", "official_email")
+
+
+def _load_org_claims(
+    db: Session, org_id: uuid.UUID, *, public_only: bool = False
+) -> list[VerificationClaimSummary]:
+    stmt = select(VerificationClaim).where(VerificationClaim.organization_id == org_id)
+    if public_only:
+        stmt = stmt.where(VerificationClaim.status == VerificationStatus.VERIFIED.value)
+    rows = db.scalars(stmt.order_by(VerificationClaim.claim_type)).all()
     return [VerificationClaimSummary.model_validate(c) for c in rows]
 
 
@@ -110,7 +122,7 @@ def serialize_org_public(db: Session, org: Organization) -> OrganizationPublicRe
         city=org.city,
         state=org.state,
         is_public=org.is_public,
-        verification_claims=_load_org_claims(db, org.id),
+        verification_claims=_load_org_claims(db, org.id, public_only=True),
         created_at=org.created_at,
         updated_at=org.updated_at,
     )
@@ -197,8 +209,32 @@ def update_organization(
         user,
         {OrgMemberRole.OWNER.value, OrgMemberRole.ADMIN.value},
     )
-    for field, value in payload.model_dump(exclude_unset=True, mode="json").items():
+    updates = payload.model_dump(exclude_unset=True, mode="json")
+    identity_changed = any(
+        field in updates and updates[field] != getattr(org, field)
+        for field in _SENSITIVE_ORG_IDENTITY_FIELDS
+    )
+    for field, value in updates.items():
         setattr(org, field, value)
+
+    reopened_claims = 0
+    if identity_changed:
+        now = datetime.now(timezone.utc)
+        res = db.execute(
+            update(VerificationClaim)
+            .where(
+                VerificationClaim.organization_id == org.id,
+                VerificationClaim.status == VerificationStatus.VERIFIED.value,
+            )
+            .values(
+                status=VerificationStatus.PENDING.value,
+                submitted_at=now,
+                reviewed_at=None,
+                reviewed_by=None,
+                review_note="Identity details changed",
+            )
+        )
+        reopened_claims = int(res.rowcount or 0)
 
     record_audit_event(
         db,
@@ -206,6 +242,7 @@ def update_organization(
         action="ORGANIZATION_UPDATED",
         target_type="ORGANIZATION",
         target_id=org.id,
+        metadata={"reopened_claims": reopened_claims} if reopened_claims else None,
         ip_hash=hash_ip(client_ip, settings.jwt_secret_key),
         request_id=request_id,
     )

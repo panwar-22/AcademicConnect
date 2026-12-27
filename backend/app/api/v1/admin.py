@@ -141,8 +141,22 @@ def admin_user_status(
 
 @admin_router.get("/verifications", response_model=list[VerificationClaimResponse])
 def admin_verifications(db: Session = Depends(get_db)) -> list[VerificationClaimResponse]:
+    from sqlalchemy import case, func
+
+    from app.models.enums import VerificationStatus
+
+    status_priority = case(
+        (VerificationClaim.status == VerificationStatus.PENDING.value, 0),
+        (VerificationClaim.status == VerificationStatus.UNDER_REVIEW.value, 1),
+        else_=2,
+    )
     claims = db.scalars(
-        select(VerificationClaim).order_by(VerificationClaim.created_at.desc()).limit(100)
+        select(VerificationClaim)
+        .order_by(
+            status_priority.asc(),
+            func.coalesce(VerificationClaim.submitted_at, VerificationClaim.created_at).asc(),
+        )
+        .limit(100)
     ).all()
     return [VerificationClaimResponse.model_validate(c) for c in claims]
 

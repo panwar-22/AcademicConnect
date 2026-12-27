@@ -190,9 +190,16 @@ export function ExpertsDirectoryPage() {
                     )}
                   </div>
                   <div className="mt-auto pt-4 flex flex-wrap gap-1.5">
-                    {exp.verification_claims.slice(0, 2).map((c) => (
-                      <VerificationBadge key={c.claim_type} label={c.claim_type} status={c.status} />
-                    ))}
+                    {(() => {
+                      const verified = exp.verification_claims.filter((c) => c.status === "VERIFIED");
+                      const nonEmailVerified = verified.filter((c) => c.claim_type !== "EMAIL");
+                      if (nonEmailVerified.length === 0) {
+                        return <VerificationBadge label="EXPERT" status="UNVERIFIED" />;
+                      }
+                      return nonEmailVerified.slice(0, 2).map((c) => (
+                        <VerificationBadge key={c.claim_type} label={c.claim_type} status={c.status} />
+                      ));
+                    })()}
                   </div>
                 </Link>
               ))}

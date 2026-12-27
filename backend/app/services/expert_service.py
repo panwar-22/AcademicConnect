@@ -1,14 +1,16 @@
 import uuid
 
+from datetime import datetime, timezone
+
 from fastapi import HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.deps import get_active_roles
 from app.core.security import hash_ip
 from app.core.slug import build_unique_slug
-from app.models.enums import UserRole
+from app.models.enums import UserRole, VerificationClaimType, VerificationStatus
 from app.models.expert import ExpertProfile, ExpertSkill
 from app.models.taxonomy import Skill
 from app.models.user import User, UserRoleGrant
@@ -105,11 +107,12 @@ def serialize_experts_public_batch(
     claim_rows = db.scalars(
         select(VerificationClaim)
         .where(
+            VerificationClaim.status == VerificationStatus.VERIFIED.value,
             VerificationClaim.expert_profile_id.in_(expert_ids)
             | (
                 VerificationClaim.subject_user_id.in_(user_ids)
                 & (VerificationClaim.claim_type == "EMAIL")
-            )
+            ),
         )
         .order_by(VerificationClaim.claim_type)
     ).all()
@@ -213,8 +216,30 @@ def upsert_expert_profile(
             db.add(UserRoleGrant(user_id=user.id, role=UserRole.EXPERT.value, granted_by=user.id))
         db.flush()
     else:
-        for field, value in payload.model_dump(mode="json").items():
+        data = payload.model_dump(mode="json")
+        reopen_types: list[str] = []
+        if data.get("qualification") != expert.qualification:
+            reopen_types.append(VerificationClaimType.QUALIFICATION.value)
+        if data.get("current_organization") != expert.current_organization:
+            reopen_types.append(VerificationClaimType.AFFILIATION.value)
+        for field, value in data.items():
             setattr(expert, field, value)
+        if reopen_types:
+            db.execute(
+                update(VerificationClaim)
+                .where(
+                    VerificationClaim.expert_profile_id == expert.id,
+                    VerificationClaim.claim_type.in_(reopen_types),
+                    VerificationClaim.status == VerificationStatus.VERIFIED.value,
+                )
+                .values(
+                    status=VerificationStatus.PENDING.value,
+                    submitted_at=datetime.now(timezone.utc),
+                    reviewed_at=None,
+                    reviewed_by=None,
+                    review_note="Identity details changed",
+                )
+            )
 
     record_audit_event(
         db,

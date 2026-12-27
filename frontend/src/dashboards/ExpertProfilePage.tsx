@@ -189,6 +189,9 @@ export function ExpertProfilePage() {
               value={qualification}
               onChange={(e) => setQualification(e.target.value)}
             />
+            <p className="text-xs text-amber-700">
+              Changing your qualification or current organization reopens any verified claim for re-review.
+            </p>
           </div>
 
           <div className="space-y-1.5">

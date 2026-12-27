@@ -171,7 +171,9 @@ def serialize_services_batch(db: Session, services: list[ExpertService]) -> list
             & (VerificationClaim.claim_type == "EMAIL")
         )
     for claim in db.scalars(
-        select(VerificationClaim).where(claim_pred).order_by(VerificationClaim.claim_type)
+        select(VerificationClaim)
+        .where(claim_pred, VerificationClaim.status == VerificationStatus.VERIFIED.value)
+        .order_by(VerificationClaim.claim_type)
     ).all():
         if claim.expert_profile_id in claims_by_expert:
             claims_by_expert[claim.expert_profile_id].append(claim)
@@ -258,7 +260,10 @@ def serialize_requirements_batch(db: Session, reqs: list[Requirement]) -> list[R
     claims_by_org: dict[uuid.UUID, list[VerificationClaimSummary]] = {oid: [] for oid in org_ids}
     for claim in db.scalars(
         select(VerificationClaim)
-        .where(VerificationClaim.organization_id.in_(org_ids))
+        .where(
+            VerificationClaim.organization_id.in_(org_ids),
+            VerificationClaim.status == VerificationStatus.VERIFIED.value,
+        )
         .order_by(VerificationClaim.claim_type)
     ).all():
         if claim.organization_id in claims_by_org:
@@ -664,12 +669,18 @@ def get_requirement_detail(
     if req is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found.")
 
-    if req.status != RequirementStatus.PUBLISHED.value:
-        if viewer is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found.")
+    is_org_member_or_admin = False
+    if viewer is not None:
         roles = set(get_active_roles(db, viewer.id))
         membership = get_active_membership(db, req.organization_id, viewer.id)
-        if UserRole.PLATFORM_ADMIN.value not in roles and membership is None:
+        is_org_member_or_admin = UserRole.PLATFORM_ADMIN.value in roles or membership is not None
+
+    if req.status != RequirementStatus.PUBLISHED.value and not is_org_member_or_admin:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found.")
+
+    if req.status == RequirementStatus.PUBLISHED.value and not is_org_member_or_admin:
+        org = db.get(Organization, req.organization_id)
+        if org is None or org.deleted_at is not None or not _has_verified_org_claim(db, org):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Requirement not found.")
 
     return serialize_requirement(db, req)
