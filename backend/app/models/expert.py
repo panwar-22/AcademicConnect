@@ -11,7 +11,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import JSONB, TSVECTOR, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database.base import Base, SoftDeleteMixin, TimestampMixin, UUIDPrimaryKeyMixin
@@ -40,6 +40,7 @@ class ExpertProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin):
             name="ck_expert_profiles_fee_nonneg",
         ),
         Index("ix_expert_profiles_location", "state", "city", "work_mode"),
+        Index("ix_expert_search", "search_vector", postgresql_using="gin"),
     )
 
     user_id: Mapped[uuid.UUID] = mapped_column(
@@ -82,6 +83,7 @@ class ExpertProfile(Base, UUIDPrimaryKeyMixin, TimestampMixin, SoftDeleteMixin):
         nullable=True,
     )
     is_public: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, server_default=text("true"))
+    search_vector: Mapped[str | None] = mapped_column(TSVECTOR, nullable=True)
 
     skill_links: Mapped[list["ExpertSkill"]] = relationship(
         back_populates="expert_profile",

@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -23,6 +23,51 @@ from app.schemas.expert import (
 )
 from app.schemas.taxonomy import SkillResponse
 from app.services.audit_service import record_audit_event
+
+
+_REFRESH_SEARCH_VECTOR_SQL = text(
+    """
+    UPDATE expert_profiles p
+    SET search_vector =
+        setweight(
+            to_tsvector('english', coalesce(u.full_name, '') || ' ' || coalesce(p.headline, '')),
+            'A'
+        )
+        || setweight(
+            to_tsvector(
+                'english',
+                coalesce(
+                    (
+                        SELECT string_agg(s.name, ' ')
+                        FROM expert_skills es
+                        JOIN skills s ON s.id = es.skill_id
+                        WHERE es.expert_profile_id = p.id
+                    ),
+                    ''
+                ) || ' ' || coalesce(p.areas_of_expertise::text, '')
+            ),
+            'A'
+        )
+        || setweight(
+            to_tsvector(
+                'english',
+                coalesce(p.bio, '') || ' ' ||
+                coalesce(p.qualification, '') || ' ' ||
+                coalesce(p.current_organization, '') || ' ' ||
+                coalesce(p.city, '') || ' ' ||
+                coalesce(p.state, '')
+            ),
+            'C'
+        )
+    FROM users u
+    WHERE u.id = p.user_id AND p.id = :expert_id
+    """
+)
+
+
+def refresh_expert_search_vector(db: Session, expert_id: uuid.UUID) -> None:
+    """Recompute the weighted PostgreSQL tsvector for an expert profile."""
+    db.execute(_REFRESH_SEARCH_VECTOR_SQL, {"expert_id": expert_id})
 
 
 def _load_expert_skills(db: Session, expert_id: uuid.UUID) -> list[SkillResponse]:
@@ -241,6 +286,9 @@ def upsert_expert_profile(
                 )
             )
 
+    db.flush()
+    refresh_expert_search_vector(db, expert.id)
+
     record_audit_event(
         db,
         actor_user_id=user.id,
@@ -281,6 +329,8 @@ def update_expert_skills(
     db.execute(delete(ExpertSkill).where(ExpertSkill.expert_profile_id == expert.id))
     for skill_id in unique_ids:
         db.add(ExpertSkill(expert_profile_id=expert.id, skill_id=skill_id))
+    db.flush()
+    refresh_expert_search_vector(db, expert.id)
     db.commit()
     return serialize_expert_private(db, expert, user)
 

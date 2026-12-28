@@ -16,13 +16,13 @@ config.set_main_option("sqlalchemy.url", settings.database_url)
 
 target_metadata = Base.metadata
 
-# Raw-SQL partial GIN expression indexes created in migration 95a7c4b70db2
-# (not declared on ORM metadata because PostgreSQL functional GIN expressions
-# are managed explicitly via migration SQL).
+# Raw-SQL functional/operator-class GIN indexes managed explicitly via migrations
+# (not declared on ORM metadata because PostgreSQL functional/trigram GIN expressions
+# do not round-trip cleanly through Alembic autogenerate).
 MANUALLY_MANAGED_INDEXES = frozenset(
     {
-        "ix_expert_profiles_fts",
         "ix_requirements_fts",
+        "ix_users_name_trgm",
     }
 )
 

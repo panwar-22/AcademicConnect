@@ -1,7 +1,7 @@
 import uuid
 from datetime import date
 
-from sqlalchemy import exists, func, or_, select
+from sqlalchemy import exists, func, or_, select, union
 from sqlalchemy.orm import Session
 
 from app.models.enums import RequirementStatus, ServiceStatus, VerificationStatus
@@ -15,23 +15,6 @@ from app.schemas.marketplace import RequirementResponse
 from app.schemas.pagination import PaginatedResponse
 from app.services.expert_service import serialize_experts_public_batch
 from app.services.marketplace_service import serialize_requirements_batch
-
-
-def _expert_tsvector():
-    doc = (
-        func.coalesce(ExpertProfile.headline, "")
-        + " "
-        + func.coalesce(ExpertProfile.bio, "")
-        + " "
-        + func.coalesce(ExpertProfile.qualification, "")
-        + " "
-        + func.coalesce(ExpertProfile.current_organization, "")
-        + " "
-        + func.coalesce(ExpertProfile.city, "")
-        + " "
-        + func.coalesce(ExpertProfile.state, "")
-    )
-    return func.to_tsvector("english", doc)
 
 
 def _requirement_tsvector():
@@ -84,13 +67,13 @@ def search_experts(
     cleaned_q = q.strip() if q and q.strip() else None
     if cleaned_q:
         ts_query = func.websearch_to_tsquery("english", cleaned_q)
-        stmt = stmt.where(
-            or_(
-                _expert_tsvector().op("@@")(ts_query),
-                User.full_name.ilike(f"%{cleaned_q}%"),
-                ExpertProfile.headline.ilike(f"%{cleaned_q}%"),
-            )
+        by_text = select(ExpertProfile.id).where(ExpertProfile.search_vector.op("@@")(ts_query))
+        by_name = (
+            select(ExpertProfile.id)
+            .join(User, User.id == ExpertProfile.user_id)
+            .where(User.full_name.ilike(f"%{cleaned_q}%"))
         )
+        stmt = stmt.where(ExpertProfile.id.in_(union(by_text, by_name)))
 
     if skill_id is not None:
         sub = select(ExpertSkill.expert_profile_id).where(ExpertSkill.skill_id == skill_id)
@@ -132,7 +115,11 @@ def search_experts(
         stmt = stmt.order_by(ExpertProfile.expected_fee.desc().nulls_last(), ExpertProfile.created_at.desc())
     elif sort == "relevance" and ts_query is not None:
         stmt = stmt.order_by(
-            func.ts_rank(_expert_tsvector(), ts_query).desc(), ExpertProfile.created_at.desc()
+            func.ts_rank(
+                func.coalesce(ExpertProfile.search_vector, func.to_tsvector("english", "")),
+                ts_query,
+            ).desc(),
+            ExpertProfile.created_at.desc(),
         )
     else:
         stmt = stmt.order_by(ExpertProfile.created_at.desc())

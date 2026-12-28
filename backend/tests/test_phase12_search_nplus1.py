@@ -10,6 +10,7 @@ from app.models.organization import Organization
 from app.models.taxonomy import Category, Skill
 from app.models.user import User
 from app.models.verification import VerificationClaim
+from app.services.expert_service import refresh_expert_search_vector
 from app.services.search_service import search_experts, search_requirements
 
 
@@ -146,6 +147,8 @@ def test_search_queries_are_constant_no_nplus1() -> None:
                 )
             )
         db.flush()
+        for e in [*experts, private_expert]:
+            refresh_expert_search_vector(db, e.id)
 
         # Cold identity map: verify constant O(1) query counts (no N+1)
         db.expire_all()
