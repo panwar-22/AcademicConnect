@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { DashboardLayout } from "@/components/shared/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -33,6 +34,7 @@ export function ApplicationsPage() {
     onSuccess: async () => {
       setError(null);
       await queryClient.invalidateQueries({ queryKey: ["applications"] });
+      await queryClient.invalidateQueries({ queryKey: ["connections"] });
       await queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: (err) => {
@@ -95,6 +97,14 @@ export function ApplicationsPage() {
                       Withdraw
                     </Button>
                   )}
+                  {app.status === "ACCEPTED" && (
+                    <Link
+                      to="/dashboard/connections"
+                      className="inline-flex h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                    >
+                      View contact
+                    </Link>
+                  )}
                 </div>
               ))
             )}
@@ -143,37 +153,50 @@ export function ApplicationsPage() {
                         <p className="mt-2 text-sm text-slate-700">{app.proposal}</p>
                       </div>
                       {["PENDING", "VIEWED", "SHORTLISTED"].includes(app.status) && (
-                        <div className="flex flex-wrap gap-2">
-                          {app.status !== "SHORTLISTED" && (
+                        <div className="flex flex-col items-end gap-1.5">
+                          <div className="flex flex-wrap gap-2">
+                            {app.status !== "SHORTLISTED" && (
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                onClick={() =>
+                                  statusMutation.mutate({ id: app.id, status: "SHORTLISTED" })
+                                }
+                              >
+                                Shortlist
+                              </Button>
+                            )}
+                            <Button
+                              variant="accent"
+                              size="sm"
+                              onClick={() =>
+                                statusMutation.mutate({ id: app.id, status: "ACCEPTED" })
+                              }
+                            >
+                              Accept
+                            </Button>
                             <Button
                               variant="outline"
                               size="sm"
                               onClick={() =>
-                                statusMutation.mutate({ id: app.id, status: "SHORTLISTED" })
+                                statusMutation.mutate({ id: app.id, status: "REJECTED" })
                               }
                             >
-                              Shortlist
+                              Reject
                             </Button>
-                          )}
-                          <Button
-                            variant="accent"
-                            size="sm"
-                            onClick={() =>
-                              statusMutation.mutate({ id: app.id, status: "ACCEPTED" })
-                            }
-                          >
-                            Accept
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() =>
-                              statusMutation.mutate({ id: app.id, status: "REJECTED" })
-                            }
-                          >
-                            Reject
-                          </Button>
+                          </div>
+                          <span className="text-[11px] text-slate-500">
+                            Accepting shares email addresses on Connections.
+                          </span>
                         </div>
+                      )}
+                      {app.status === "ACCEPTED" && (
+                        <Link
+                          to="/dashboard/connections"
+                          className="inline-flex h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                        >
+                          View contact
+                        </Link>
                       )}
                     </div>
                   ))

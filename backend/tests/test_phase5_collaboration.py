@@ -206,6 +206,32 @@ def test_phase5_end_to_end_collaboration_and_history() -> None:
         assert req_apps.status_code == 200
         assert len(req_apps.json()) == 2
 
+        # 5b. Manual connections before acceptance: canonical duplicate blocked, email hidden until ACCEPTED
+        conn = client.post(
+            "/api/v1/connections",
+            headers=h_org,
+            json={"recipient_user_id": id_exp, "note": "Let's coordinate workshop logistics."},
+        )
+        assert conn.status_code == 201
+        conn_id = conn.json()["id"]
+        assert conn.json()["peer_email"] is None
+
+        # Reverse duplicate blocked
+        assert (
+            client.post("/api/v1/connections", headers=h_exp, json={"recipient_user_id": id_org}).status_code
+            == 409
+        )
+
+        # Requester cannot self-accept
+        assert (
+            client.patch(
+                f"/api/v1/connections/{conn_id}",
+                headers=h_org,
+                json={"status": "ACCEPTED"},
+            ).status_code
+            == 403
+        )
+
         # 6. Org shortlists & accepts #2; illegal ACCEPTED -> REJECTED blocked
         assert (
             client.patch(
@@ -254,47 +280,24 @@ def test_phase5_end_to_end_collaboration_and_history() -> None:
         assert resp_inv.status_code == 200
         assert resp_inv.json()["status"] == "ACCEPTED"
 
-        # 8. Connections: canonical duplicate blocked, email hidden until ACCEPTED
-        conn = client.post(
-            "/api/v1/connections",
-            headers=h_org,
-            json={"recipient_user_id": id_exp, "note": "Let's coordinate workshop logistics."},
-        )
-        assert conn.status_code == 201
-        conn_id = conn.json()["id"]
-        assert conn.json()["peer_email"] is None
-
-        # Reverse duplicate blocked
-        assert (
-            client.post("/api/v1/connections", headers=h_exp, json={"recipient_user_id": id_org}).status_code
-            == 409
-        )
-
-        # Requester cannot self-accept
-        assert (
-            client.patch(
-                f"/api/v1/connections/{conn_id}",
-                headers=h_org,
-                json={"status": "ACCEPTED"},
-            ).status_code
-            == 403
-        )
-
-        # Recipient accepts -> peer_email revealed to BOTH sides
-        acc = client.patch(
-            f"/api/v1/connections/{conn_id}",
-            headers=h_exp,
-            json={"status": "ACCEPTED"},
-        )
-        assert acc.status_code == 200
-        assert acc.json()["peer_email"] == e_org
+        # 8. Accepting application/invitation automatically accepted the connection -> peer_email revealed to BOTH sides
+        exp_conns = client.get("/api/v1/connections", headers=h_exp).json()
+        assert len(exp_conns) == 1
+        assert exp_conns[0]["status"] == "ACCEPTED"
+        assert exp_conns[0]["peer_email"] == e_org
 
         org_conns = client.get("/api/v1/connections", headers=h_org).json()
         assert org_conns[0]["peer_email"] == e_exp
 
+        # Duplicate manual request after auto-acceptance stays blocked
+        assert (
+            client.post("/api/v1/connections", headers=h_org, json={"recipient_user_id": id_exp}).status_code
+            == 409
+        )
+
         # 9. Notifications delivered & mark-all-read clears unread_count
         notifs = client.get("/api/v1/notifications", headers=h_exp).json()
-        assert notifs["unread_count"] >= 3
+        assert notifs["unread_count"] >= 2
         assert client.patch("/api/v1/notifications/read-all", headers=h_exp).status_code == 200
         assert client.get("/api/v1/notifications", headers=h_exp).json()["unread_count"] == 0
     finally:

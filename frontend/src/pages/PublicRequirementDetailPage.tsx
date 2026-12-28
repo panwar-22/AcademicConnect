@@ -184,6 +184,10 @@ export function PublicRequirementDetailPage() {
                       onChange={(e) => setProposedFee(e.target.value)}
                     />
                   </div>
+                  <p className="text-xs text-slate-600">
+                    If your application is accepted, your email address will be shared with the
+                    organization contact on Connections so you can coordinate directly.
+                  </p>
                   <Button type="submit" disabled={applyMutation.isPending}>
                     {applyMutation.isPending ? "Submitting…" : "Submit application"}
                   </Button>

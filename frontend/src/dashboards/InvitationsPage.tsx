@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { DashboardLayout } from "@/components/shared/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { ApiError } from "@/services/apiClient";
@@ -32,6 +33,7 @@ export function InvitationsPage() {
     onSuccess: async () => {
       setError(null);
       await queryClient.invalidateQueries({ queryKey: ["invitations"] });
+      await queryClient.invalidateQueries({ queryKey: ["connections"] });
       await queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: (err) => {
@@ -89,22 +91,35 @@ export function InvitationsPage() {
                     <p className="mt-2 text-sm text-slate-700">{inv.message}</p>
                   </div>
                   {inv.status === "PENDING" && (
-                    <div className="flex gap-2">
-                      <Button
-                        variant="accent"
-                        size="sm"
-                        onClick={() => respondMutation.mutate({ id: inv.id, status: "ACCEPTED" })}
-                      >
-                        Accept
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => respondMutation.mutate({ id: inv.id, status: "DECLINED" })}
-                      >
-                        Decline
-                      </Button>
+                    <div className="flex flex-col items-end gap-1.5">
+                      <div className="flex gap-2">
+                        <Button
+                          variant="accent"
+                          size="sm"
+                          onClick={() => respondMutation.mutate({ id: inv.id, status: "ACCEPTED" })}
+                        >
+                          Accept
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => respondMutation.mutate({ id: inv.id, status: "DECLINED" })}
+                        >
+                          Decline
+                        </Button>
+                      </div>
+                      <span className="text-[11px] text-slate-500">
+                        Accepting shares email addresses on Connections.
+                      </span>
                     </div>
+                  )}
+                  {inv.status === "ACCEPTED" && (
+                    <Link
+                      to="/dashboard/connections"
+                      className="inline-flex h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                    >
+                      View contact
+                    </Link>
                   )}
                 </div>
               ))
@@ -172,6 +187,14 @@ export function InvitationsPage() {
                       >
                         Withdraw
                       </Button>
+                    )}
+                    {inv.status === "ACCEPTED" && (
+                      <Link
+                        to="/dashboard/connections"
+                        className="inline-flex h-8 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-3 text-xs font-medium text-emerald-800 hover:bg-emerald-100"
+                      >
+                        View contact
+                      </Link>
                     )}
                   </div>
                 ))}

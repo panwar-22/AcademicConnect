@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime, timezone
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -362,6 +362,38 @@ def list_requirement_applications(
     return [_serialize_application(db, r) for r in rows]
 
 
+def ensure_connection(
+    db: Session, expert_user_id: uuid.UUID, org_user_id: uuid.UUID
+) -> None:
+    """Create or accept a peer Connection inside the caller's transaction."""
+    if expert_user_id == org_user_id:
+        return
+    a, b = Connection.requester_user_id, Connection.recipient_user_id
+    pair_filter = or_(
+        and_(a == expert_user_id, b == org_user_id),
+        and_(a == org_user_id, b == expert_user_id),
+    )
+    conn = db.scalar(select(Connection).where(pair_filter).with_for_update())
+    if conn is None:
+        try:
+            with db.begin_nested():
+                conn = Connection(
+                    requester_user_id=expert_user_id,
+                    recipient_user_id=org_user_id,
+                    status=ConnectionStatus.ACCEPTED.value,
+                    responded_at=datetime.now(timezone.utc),
+                )
+                db.add(conn)
+                db.flush()
+            return
+        except IntegrityError:
+            conn = db.scalar(select(Connection).where(pair_filter).with_for_update())
+            if conn is None:
+                return
+    conn.status = ConnectionStatus.ACCEPTED.value
+    conn.responded_at = datetime.now(timezone.utc)
+
+
 def update_application_status(
     db: Session,
     *,
@@ -374,7 +406,9 @@ def update_application_status(
     request_id: str | None,
 ) -> ApplicationResponse:
     app_row = db.scalar(
-        select(Application).where(Application.id == application_id, Application.deleted_at.is_(None))
+        select(Application)
+        .where(Application.id == application_id, Application.deleted_at.is_(None))
+        .with_for_update()
     )
     if app_row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
@@ -417,6 +451,16 @@ def update_application_status(
                 detail=f"Cannot transition application from {app_row.status} to {new_status.value}.",
             )
         app_row.status = new_status.value
+        if new_status == ApplicationStatus.ACCEPTED:
+            actor_membership = get_active_membership(db, req.organization_id, user.id)
+            org_contact_id = (
+                user.id
+                if actor_membership is not None
+                else resolve_org_notification_recipient(
+                    db, req.organization_id, req.created_by_user_id
+                )
+            )
+            ensure_connection(db, expert.user_id, org_contact_id)
         notify_target = expert.user_id
         notif_title = f"Application {new_status.value.lower()}"
         notif_body = f"Your application for '{req.title}' is now {new_status.value}."
@@ -593,7 +637,9 @@ def respond_invitation(
     request_id: str | None,
 ) -> InvitationResponse:
     inv = db.scalar(
-        select(Invitation).where(Invitation.id == invitation_id, Invitation.deleted_at.is_(None))
+        select(Invitation)
+        .where(Invitation.id == invitation_id, Invitation.deleted_at.is_(None))
+        .with_for_update()
     )
     if inv is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found.")
@@ -621,7 +667,11 @@ def respond_invitation(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only the invited expert can accept or decline.",
             )
-        notify_target = inv.sent_by_user_id
+        notify_target = resolve_org_notification_recipient(
+            db, inv.organization_id, inv.sent_by_user_id
+        )
+        if new_status == InvitationStatus.ACCEPTED:
+            ensure_connection(db, expert.user_id, notify_target)
         title = f"Invitation {new_status.value.lower()}"
         body = f"{user.full_name} {new_status.value.lower()} your invitation."
     else:
