@@ -5,6 +5,7 @@ import {
   Download,
   FileUp,
   Lock,
+  ShieldAlert,
   Trash2,
 } from "lucide-react";
 import { DashboardLayout } from "@/components/shared/DashboardLayout";
@@ -12,7 +13,7 @@ import { VerificationBadge } from "@/components/shared/VerificationBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { ApiError } from "@/services/apiClient";
+import { ApiError, fetchApiHealth } from "@/services/apiClient";
 import {
   documentsApi,
   expertsApi,
@@ -34,6 +35,13 @@ export function DocumentsVerificationPage() {
   const [selectedOrgId, setSelectedOrgId] = useState("");
   const [note, setNote] = useState("");
 
+  const healthQuery = useQuery({
+    queryKey: ["system", "health"],
+    queryFn: fetchApiHealth,
+    staleTime: 60_000,
+    retry: false,
+  });
+  const storageDisabled = healthQuery.data?.storage_enabled === false;
   const docsQuery = useQuery({ queryKey: ["documents", "me"], queryFn: documentsApi.mine });
   const claimsQuery = useQuery({
     queryKey: ["verifications", "me"],
@@ -109,6 +117,22 @@ export function DocumentsVerificationPage() {
       subtitle="All CVs, certificates, and registration proofs are stored privately and served only to authorized users."
     >
       <div className="space-y-6">
+        {storageDisabled && (
+          <div
+            role="status"
+            className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+          >
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+            <div>
+              <p className="font-medium">Document storage is currently disabled</p>
+              <p className="mt-0.5 text-xs text-amber-800">
+                Private document uploads and downloads are turned off in this environment (HTTP
+                503) until private cloud storage and malware scanning are configured. Verification
+                claims that require supporting documents cannot be submitted right now.
+              </p>
+            </div>
+          </div>
+        )}
         {message && (
           <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
             <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
@@ -181,12 +205,16 @@ export function DocumentsVerificationPage() {
                 id="docFile"
                 type="file"
                 accept=".pdf,.png,.jpg,.jpeg"
+                disabled={storageDisabled}
                 onChange={(e) => setFile(e.target.files?.[0] ?? null)}
               />
             </div>
 
             <div>
-              <Button type="submit" disabled={!file || uploadMutation.isPending}>
+              <Button
+                type="submit"
+                disabled={storageDisabled || !file || uploadMutation.isPending}
+              >
                 {uploadMutation.isPending ? "Uploading…" : "Upload privately"}
               </Button>
             </div>

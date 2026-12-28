@@ -7,6 +7,8 @@ export interface HealthResponse {
   environment: string;
   version: string;
   registration_enabled?: boolean;
+  email_enabled?: boolean;
+  storage_enabled?: boolean;
 }
 
 export interface VerificationClaimSummary {

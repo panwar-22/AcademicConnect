@@ -40,21 +40,51 @@ describe("RegisterPage", () => {
     });
   });
 
-  it("shows closed-registration banner when API reports registration_enabled=false", async () => {
+  it("shows closed-registration banner with email-disabled note when both are disabled", async () => {
     mockFetchApiHealth.mockResolvedValueOnce({
       status: "ok",
       service: "AcademicConnect API",
       environment: "staging",
       version: "0.1.0",
       registration_enabled: false,
+      email_enabled: false,
     });
     renderRegister();
 
     expect(
       await screen.findByRole("heading", { name: "Registration is currently closed" }),
     ).toBeInTheDocument();
+    expect(
+      screen.getByText(/Email delivery is also disabled in this staging environment/i),
+    ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Go to Sign in/i })).toHaveAttribute("href", "/login");
     expect(screen.queryByRole("button", { name: "Create account" })).not.toBeInTheDocument();
+  });
+
+  it("shows honest account-created message when email delivery is disabled", async () => {
+    const user = userEvent.setup();
+    mockFetchApiHealth.mockResolvedValueOnce({
+      status: "ok",
+      service: "AcademicConnect API",
+      environment: "staging",
+      version: "0.1.0",
+      registration_enabled: true,
+      email_enabled: false,
+    });
+    mockRegister.mockResolvedValueOnce({ email: "tester@example.com" });
+    renderRegister();
+
+    await user.type(screen.getByLabelText("Full name"), "Test User");
+    await user.type(screen.getByLabelText("Email address"), "tester@example.com");
+    await user.type(screen.getByLabelText("Password", { exact: true }), "StrongPass123");
+    const checkboxes = screen.getAllByRole("checkbox");
+    await user.click(checkboxes[0]);
+    await user.click(checkboxes[1]);
+    await user.click(screen.getByRole("button", { name: "Create account" }));
+
+    expect(await screen.findByRole("heading", { name: "Account created" })).toBeInTheDocument();
+    expect(screen.getByText(/no verification email was sent/i)).toBeInTheDocument();
+    expect(screen.queryByText(/We sent a verification link/i)).not.toBeInTheDocument();
   });
 
   it("shows empty password error and skips API call", async () => {

@@ -77,13 +77,22 @@ export function RegisterPage() {
   const [passwordErrors, setPasswordErrors] = useState<string[]>([]);
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
   const [registrationDisabled, setRegistrationDisabled] = useState(false);
+  const [emailEnabled, setEmailEnabled] = useState(true);
+  const [isDevEnv, setIsDevEnv] = useState(false);
 
   useEffect(() => {
     let active = true;
     fetchApiHealth()
       .then((h) => {
-        if (active && h?.registration_enabled === false) {
+        if (!active || !h) return;
+        if (h.registration_enabled === false) {
           setRegistrationDisabled(true);
+        }
+        if (h.email_enabled === false) {
+          setEmailEnabled(false);
+        }
+        if (h.environment === "development") {
+          setIsDevEnv(true);
         }
       })
       .catch(() => {
@@ -159,8 +168,16 @@ export function RegisterPage() {
           >
             <Lock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
             <div>
-              Public account registration is currently disabled. If you already
-              have an invited or administrator account, please sign in below.
+              <p>
+                Public account registration is currently disabled. If you already
+                have an invited or administrator account, please sign in below.
+              </p>
+              {!emailEnabled && (
+                <p className="mt-2 text-xs text-amber-800">
+                  Email delivery is also disabled in this staging environment, so
+                  automated verification and password-reset emails are not sent.
+                </p>
+              )}
             </div>
           </div>
           <Link to="/login" className="block">
@@ -172,6 +189,35 @@ export function RegisterPage() {
   }
 
   if (registeredEmail) {
+    if (!emailEnabled) {
+      return (
+        <AuthShell
+          title="Account created"
+          subtitle="Your AcademicConnect account has been created."
+        >
+          <div className="space-y-4">
+            <div className="flex items-start gap-3 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-amber-700" />
+              <div>
+                Your account for <strong>{registeredEmail}</strong> was created,
+                but email delivery is currently disabled in this environment — no
+                verification email was sent.
+              </div>
+            </div>
+            <p className="text-xs text-slate-600">
+              You can sign in now, though actions that require a verified email
+              (publishing, applying, inviting, uploading documents, and
+              submitting claims) remain restricted until email verification is
+              configured.
+            </p>
+            <Link to="/login" className="block">
+              <Button className="w-full">Go to Sign in</Button>
+            </Link>
+          </div>
+        </AuthShell>
+      );
+    }
+
     return (
       <AuthShell
         title="Verify your email"
@@ -186,8 +232,9 @@ export function RegisterPage() {
             </div>
           </div>
           <p className="text-xs text-slate-500">
-            Check your inbox and spam folder. In local development mode,
-            verification links appear in the backend console log.
+            {isDevEnv
+              ? "Check the backend console log for your local development verification link."
+              : "Check your inbox and spam folder for the verification link."}
           </p>
           <Link to="/login" className="block">
             <Button className="w-full">Go to Sign in</Button>

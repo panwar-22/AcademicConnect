@@ -15,6 +15,8 @@ class HealthResponse(BaseModel):
     environment: str
     version: str
     registration_enabled: bool = True
+    email_enabled: bool = True
+    storage_enabled: bool = True
 
 
 class ReadinessResponse(BaseModel):
@@ -30,6 +32,8 @@ def health_check(settings: Settings = Depends(get_settings)) -> HealthResponse:
         environment=settings.app_env,
         version=settings.app_version,
         registration_enabled=not settings.is_registration_disabled,
+        email_enabled=settings.email_provider != "disabled",
+        storage_enabled=settings.storage_provider != "disabled",
     )
 
 
