@@ -313,6 +313,11 @@ def update_user_status(
         )
         action_name = "USER_SUSPENDED"
     else:
+        if target.deletion_requested_at is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Cannot reactivate an account with a pending deletion request.",
+            )
         target.suspended_at = None
         target.suspension_reason = None
         target.is_active = True

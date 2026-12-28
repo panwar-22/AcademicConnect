@@ -1,5 +1,6 @@
 import uuid
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import exists, func, or_, select, union
 from sqlalchemy.orm import Session
@@ -149,6 +150,7 @@ def search_requirements(
     page: int = 1,
     page_size: int = 12,
 ) -> PaginatedResponse[RequirementResponse]:
+    today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
     verified_org = exists().where(
         VerificationClaim.organization_id == Requirement.organization_id,
         VerificationClaim.claim_type == Organization.org_kind,
@@ -162,6 +164,10 @@ def search_requirements(
             Requirement.status == RequirementStatus.PUBLISHED.value,
             Organization.deleted_at.is_(None),
             verified_org,
+            or_(
+                Requirement.application_deadline.is_(None),
+                Requirement.application_deadline >= today_ist,
+            ),
         )
     )
 

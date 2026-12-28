@@ -34,6 +34,33 @@ export class ApiError extends Error {
   }
 }
 
+async function sendRefreshRequest(): Promise<Response> {
+  const csrf = readCookie("ac_csrf_token");
+  return fetch(`${API_BASE_URL}/auth/refresh`, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      Accept: "application/json",
+      "X-CSRF-Token": csrf ?? "",
+    },
+  });
+}
+
+export async function postRefresh(): Promise<Response> {
+  const execute = async (): Promise<Response> => {
+    let res = await sendRefreshRequest();
+    if (res.status === 409) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      res = await sendRefreshRequest();
+    }
+    return res;
+  };
+  if (typeof navigator !== "undefined" && navigator.locks?.request) {
+    return navigator.locks.request("ac-refresh", execute);
+  }
+  return execute();
+}
+
 async function performSingleFlightRefresh(): Promise<boolean> {
   if (inFlightRefresh) {
     return inFlightRefresh;
@@ -43,14 +70,7 @@ async function performSingleFlightRefresh(): Promise<boolean> {
     return false;
   }
 
-  inFlightRefresh = fetch(`${API_BASE_URL}/auth/refresh`, {
-    method: "POST",
-    credentials: "include",
-    headers: {
-      Accept: "application/json",
-      "X-CSRF-Token": csrf,
-    },
-  })
+  inFlightRefresh = postRefresh()
     .then(async (resp) => {
       if (!resp.ok) {
         setAccessToken(null);

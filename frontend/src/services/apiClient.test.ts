@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   apiRequest,
   getAccessToken,
+  postRefresh,
   SESSION_EXPIRED_EVENT,
   setAccessToken,
 } from "./apiClient";
@@ -95,5 +96,15 @@ describe("apiClient single-flight 401 refresh", () => {
       "Invalid credentials",
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries /auth/refresh once after a 409 conflict during concurrent refresh", async () => {
+    fetchMock
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { message: "Refresh already in progress." } }), { status: 409 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ access_token: "recovered-jwt" }), { status: 200 }));
+
+    const res = await postRefresh();
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });

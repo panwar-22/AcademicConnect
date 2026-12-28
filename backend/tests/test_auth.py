@@ -1,6 +1,8 @@
 import re
 import uuid
 
+from datetime import datetime, timedelta, timezone
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
@@ -11,8 +13,10 @@ from app.core.rate_limit import rate_limiter
 from app.database.session import get_session_factory
 from app.main import app
 from app.models.audit import AuditLog
-from app.models.auth import UserConsent
+from app.models.auth import AuthToken, UserConsent
+from app.models.enums import TokenType
 from app.models.user import User
+from app.core.security import hash_token
 
 
 class CapturingEmailProvider:
@@ -167,10 +171,28 @@ def test_full_auth_lifecycle_multi_capability_and_csrf(
     new_refresh = client.cookies.get("ac_refresh_token")
     assert new_refresh and new_refresh != old_refresh
 
-    # 8. Refresh token reuse detection revokes entire family
+    # 8. Immediate replay (<10s) hits the multi-tab grace window (409) without revoking family
     reuse_client = TestClient(app)
     reuse_client.cookies.set("ac_refresh_token", old_refresh, path="/api/v1/auth")
     reuse_client.cookies.set("ac_csrf_token", new_csrf, path="/")
+    grace_reused = reuse_client.post(
+        "/api/v1/auth/refresh",
+        headers={"Origin": "http://localhost:5173", "X-CSRF-Token": new_csrf},
+    )
+    assert grace_reused.status_code == 409
+
+    # Reuse AFTER the 10s grace window revokes the entire family
+    with get_session_factory()() as db:
+        old_tok_row = db.scalar(
+            select(AuthToken).where(
+                AuthToken.token_hash == hash_token(old_refresh),
+                AuthToken.token_type == TokenType.REFRESH.value,
+            )
+        )
+        assert old_tok_row is not None
+        old_tok_row.consumed_at = datetime.now(timezone.utc) - timedelta(seconds=30)
+        db.commit()
+
     reused = reuse_client.post(
         "/api/v1/auth/refresh",
         headers={"Origin": "http://localhost:5173", "X-CSRF-Token": new_csrf},

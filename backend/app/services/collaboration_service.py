@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException, status
 from sqlalchemy import and_, func, or_, select, update
@@ -244,6 +245,13 @@ def apply_to_requirement(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="This organization is not currently verified to accept applications.",
+        )
+
+    today_ist = datetime.now(ZoneInfo("Asia/Kolkata")).date()
+    if req.application_deadline is not None and req.application_deadline < today_ist:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Applications for this requirement have closed.",
         )
 
     if get_active_membership(db, req.organization_id, user.id) is not None:

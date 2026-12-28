@@ -1,5 +1,6 @@
-import { apiRequest } from "@/services/apiClient";
+import { ApiError, apiRequest, postRefresh } from "@/services/apiClient";
 import type {
+  ApiErrorEnvelope,
   AuthTokenResponse,
   MessageResponse,
   SelfAssignableRole,
@@ -33,11 +34,24 @@ export const authApi = {
       body: JSON.stringify(input),
     }),
 
-  refresh: () =>
-    apiRequest<AuthTokenResponse>("/auth/refresh", {
-      method: "POST",
-      includeCsrf: true,
-    }),
+  refresh: async (): Promise<AuthTokenResponse> => {
+    const resp = await postRefresh();
+    if (!resp.ok) {
+      let message = `Request failed (${resp.status})`;
+      let code = `HTTP_${resp.status}`;
+      try {
+        const payload = (await resp.json()) as Partial<ApiErrorEnvelope>;
+        if (payload.error?.message) {
+          message = payload.error.message;
+          code = payload.error.code ?? code;
+        }
+      } catch {
+        // Ignore non-JSON error bodies.
+      }
+      throw new ApiError(resp.status, message, code);
+    }
+    return resp.json() as Promise<AuthTokenResponse>;
+  },
 
   logout: () =>
     apiRequest<MessageResponse>("/auth/logout", {

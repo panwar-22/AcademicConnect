@@ -299,13 +299,27 @@ def refresh_session(
     now = datetime.now(timezone.utc)
     ip_digest = hash_ip(client_ip, settings.jwt_secret_key)
     token_row = db.scalar(
-        select(AuthToken).where(
+        select(AuthToken)
+        .where(
             AuthToken.token_hash == hash_token(raw_refresh_token),
             AuthToken.token_type == TokenType.REFRESH.value,
         )
+        .with_for_update()
     )
     if token_row is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+
+    # Concurrent multi-tab refresh grace window: treat immediate replay as a harmless race
+    # without revoking the session family or issuing a second token.
+    if (
+        token_row.consumed_at is not None
+        and token_row.revoked_at is None
+        and now - token_row.consumed_at < timedelta(seconds=10)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Refresh already in progress.",
+        )
 
     # Reuse detection: if a rotated/revoked token is presented again, revoke its entire family.
     if token_row.revoked_at is not None or token_row.consumed_at is not None:
