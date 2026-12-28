@@ -60,6 +60,23 @@ export interface Skill {
   category_id: string | null;
 }
 
+export type SkillStatus = "PENDING" | "APPROVED" | "REJECTED";
+
+export interface SkillSuggestion {
+  id: string;
+  name: string;
+  normalized_name: string;
+  slug: string;
+  category_id: string | null;
+  status: SkillStatus;
+  is_active: boolean;
+  suggested_by_user_id: string | null;
+  reviewed_by_user_id: string | null;
+  reviewed_at: string | null;
+  review_note: string | null;
+  created_at: string;
+}
+
 export type WorkMode = "ONLINE" | "OFFLINE" | "HYBRID";
 export type FeeType = "FIXED" | "PER_HOUR" | "PER_DAY" | "PER_SESSION" | "NEGOTIABLE";
 export type AvailabilityStatus = "AVAILABLE" | "LIMITED" | "UNAVAILABLE";

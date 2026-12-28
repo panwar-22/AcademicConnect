@@ -18,7 +18,7 @@ export function ExpertsDirectoryPage() {
   const [sort, setSort] = useState("newest");
   const [page, setPage] = useState(1);
 
-  const skillsQuery = useQuery({ queryKey: ["taxonomy", "skills"], queryFn: taxonomyApi.skills });
+  const skillsQuery = useQuery({ queryKey: ["taxonomy", "skills"], queryFn: () => taxonomyApi.skills() });
   const expertsQuery = useQuery({
     queryKey: ["discovery", "experts", { q, city, stateName, workMode, skillId, maxFee, sort, page }],
     queryFn: () =>

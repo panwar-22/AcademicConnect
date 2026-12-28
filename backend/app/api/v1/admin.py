@@ -1,6 +1,6 @@
 import uuid
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Query, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -15,13 +15,18 @@ from app.core.deps import (
     require_verified_email,
 )
 from app.database.session import get_db
-from app.models.enums import UserRole
+from app.models.enums import SkillStatus, UserRole
 from app.models.marketplace import Requirement
 from app.models.trust import Report, Review
 from app.models.user import User
 from app.models.verification import VerificationClaim
 from app.schemas.marketplace import RequirementResponse
-from app.schemas.taxonomy import CategoryResponse, SkillResponse
+from app.schemas.taxonomy import (
+    AdminSkillReviewRequest,
+    CategoryResponse,
+    SkillResponse,
+    SkillSuggestionResponse,
+)
 from app.schemas.trust import (
     AdminAuditLogItem,
     AdminCategoryCreateRequest,
@@ -38,7 +43,7 @@ from app.schemas.trust import (
     ReviewResponse,
 )
 from app.schemas.verification import DocumentResponse, VerificationClaimResponse
-from app.services import marketplace_service, trust_service
+from app.services import marketplace_service, taxonomy_service, trust_service
 
 trust_router = APIRouter(tags=["Trust & Reviews"])
 admin_router = APIRouter(
@@ -307,6 +312,15 @@ def admin_create_category(
     )
 
 
+@admin_router.get("/skills", response_model=list[SkillSuggestionResponse])
+def admin_list_skills(
+    status_filter: SkillStatus | None = Query(default=None, alias="status"),
+    db: Session = Depends(get_db),
+) -> list[SkillSuggestionResponse]:
+    rows = taxonomy_service.list_admin_skills(db, status_filter=status_filter)
+    return [SkillSuggestionResponse.model_validate(s) for s in rows]
+
+
 @admin_router.post("/skills", response_model=SkillResponse, status_code=status.HTTP_201_CREATED)
 def admin_create_skill(
     payload: AdminSkillCreateRequest,
@@ -316,3 +330,24 @@ def admin_create_skill(
     return SkillResponse.model_validate(
         trust_service.create_admin_skill(db, admin=admin, payload=payload)
     )
+
+
+@admin_router.patch("/skills/{skill_id}", response_model=SkillSuggestionResponse)
+def admin_review_skill(
+    skill_id: uuid.UUID,
+    payload: AdminSkillReviewRequest,
+    request: Request,
+    admin: User = Depends(require_roles(UserRole.PLATFORM_ADMIN.value)),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> SkillSuggestionResponse:
+    skill = taxonomy_service.review_admin_skill(
+        db,
+        admin=admin,
+        skill_id=skill_id,
+        payload=payload,
+        settings=settings,
+        client_ip=get_client_ip(request),
+        request_id=get_request_id(request),
+    )
+    return SkillSuggestionResponse.model_validate(skill)

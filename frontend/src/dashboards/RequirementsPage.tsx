@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ExternalLink, Plus, ShieldAlert, Trash2 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { DashboardLayout } from "@/components/shared/DashboardLayout";
+import { SkillAutocompletePicker } from "@/components/shared/SkillAutocompletePicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -39,7 +40,7 @@ export function RequirementsPage() {
   const reqsQuery = useQuery({ queryKey: ["requirements", "me"], queryFn: requirementsApi.mine });
   const orgsQuery = useQuery({ queryKey: ["organizations", "me"], queryFn: organizationsApi.mine });
   const categoriesQuery = useQuery({ queryKey: ["taxonomy", "categories"], queryFn: taxonomyApi.categories });
-  const skillsQuery = useQuery({ queryKey: ["taxonomy", "skills"], queryFn: taxonomyApi.skills });
+  const skillsQuery = useQuery({ queryKey: ["taxonomy", "skills"], queryFn: () => taxonomyApi.skills() });
 
   const createMutation = useMutation({
     mutationFn: (status: RequirementStatus) =>
@@ -95,12 +96,6 @@ export function RequirementsPage() {
     mutationFn: (id: string) => requirementsApi.remove(id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["requirements", "me"] }),
   });
-
-  const toggleSkill = (id: string) => {
-    setSelectedSkills((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-  };
 
   return (
     <DashboardLayout
@@ -344,26 +339,14 @@ export function RequirementsPage() {
             </div>
           </div>
 
-          <div className="space-y-2">
-            <Label>Required skills</Label>
-            <div className="flex flex-wrap gap-2">
-              {(skillsQuery.data ?? []).map((s) => (
-                <button
-                  key={s.id}
-                  type="button"
-                  onClick={() => toggleSkill(s.id)}
-                  className={cn(
-                    "rounded-full border px-3 py-1 text-xs font-medium",
-                    selectedSkills.includes(s.id)
-                      ? "border-emerald-600 bg-emerald-600 text-white"
-                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
-                  )}
-                >
-                  {s.name}
-                </button>
-              ))}
-            </div>
-          </div>
+          <SkillAutocompletePicker
+            id="req-skills"
+            label="Required skills"
+            selectedIds={selectedSkills}
+            onChange={setSelectedSkills}
+            availableSkills={skillsQuery.data ?? []}
+            defaultCategoryId={categoryId || null}
+          />
 
           <div className="flex flex-wrap gap-3">
             <Button type="submit" variant="outline" disabled={createMutation.isPending}>

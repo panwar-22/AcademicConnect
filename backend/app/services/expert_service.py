@@ -10,7 +10,7 @@ from app.core.config import Settings
 from app.core.deps import get_active_roles
 from app.core.security import hash_ip
 from app.core.slug import build_unique_slug
-from app.models.enums import UserRole, VerificationClaimType, VerificationStatus
+from app.models.enums import SkillStatus, UserRole, VerificationClaimType, VerificationStatus
 from app.models.expert import ExpertProfile, ExpertSkill
 from app.models.taxonomy import Skill
 from app.models.user import User, UserRoleGrant
@@ -42,6 +42,8 @@ _REFRESH_SEARCH_VECTOR_SQL = text(
                         FROM expert_skills es
                         JOIN skills s ON s.id = es.skill_id
                         WHERE es.expert_profile_id = p.id
+                          AND s.is_active = true
+                          AND s.status = 'APPROVED'
                     ),
                     ''
                 ) || ' ' || coalesce(p.areas_of_expertise::text, '')
@@ -321,7 +323,13 @@ def update_expert_skills(
     unique_ids = list(dict.fromkeys(skill_ids))
     if unique_ids:
         found = set(
-            db.scalars(select(Skill.id).where(Skill.id.in_(unique_ids), Skill.is_active.is_(True))).all()
+            db.scalars(
+                select(Skill.id).where(
+                    Skill.id.in_(unique_ids),
+                    Skill.is_active.is_(True),
+                    Skill.status == SkillStatus.APPROVED.value,
+                )
+            ).all()
         )
         if found != set(unique_ids):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="One or more skills are invalid.")

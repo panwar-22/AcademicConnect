@@ -29,7 +29,7 @@ export function ServicesPage() {
 
   const servicesQuery = useQuery({ queryKey: ["services", "me"], queryFn: servicesApi.mine });
   const categoriesQuery = useQuery({ queryKey: ["taxonomy", "categories"], queryFn: taxonomyApi.categories });
-  const skillsQuery = useQuery({ queryKey: ["taxonomy", "skills"], queryFn: taxonomyApi.skills });
+  const skillsQuery = useQuery({ queryKey: ["taxonomy", "skills"], queryFn: () => taxonomyApi.skills() });
 
   const createMutation = useMutation({
     mutationFn: () =>

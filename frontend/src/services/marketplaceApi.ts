@@ -19,6 +19,7 @@ import type {
   RequirementStatus,
   ServiceStatus,
   Skill,
+  SkillSuggestion,
   VerificationClaim,
   WorkMode,
 } from "@/types/api";
@@ -61,7 +62,19 @@ export interface OrganizationCreateInput {
 
 export const taxonomyApi = {
   categories: () => apiRequest<Category[]>("/categories"),
-  skills: () => apiRequest<Skill[]>("/skills"),
+  skills: (q?: string) => {
+    const params = new URLSearchParams();
+    if (q && q.trim()) params.set("q", q.trim());
+    const qs = params.toString();
+    return apiRequest<Skill[]>(qs ? `/skills?${qs}` : "/skills");
+  },
+  suggestSkill: (name: string, category_id?: string | null) =>
+    apiRequest<SkillSuggestion>("/skills/suggestions", {
+      method: "POST",
+      auth: true,
+      body: JSON.stringify({ name, category_id: category_id ?? null }),
+    }),
+  mySuggestions: () => apiRequest<SkillSuggestion[]>("/skills/my-suggestions", { auth: true }),
 };
 
 export const expertsApi = {

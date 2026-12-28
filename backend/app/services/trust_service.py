@@ -23,6 +23,7 @@ from app.models.enums import (
     OrgMemberRole,
     ReportStatus,
     RequirementStatus,
+    SkillStatus,
     TokenType,
     VerificationStatus,
 )
@@ -528,12 +529,31 @@ def create_admin_category(db: Session, *, admin: User, payload: AdminCategoryCre
 
 
 def create_admin_skill(db: Session, *, admin: User, payload: AdminSkillCreateRequest) -> Skill:
-    slug = _slug(payload.name)
-    if db.scalar(select(Skill).where((Skill.name == payload.name.strip()) | (Skill.slug == slug))):
+    from app.services.taxonomy_service import normalize_skill_name
+
+    cleaned_name = " ".join(payload.name.split())
+    normalized = normalize_skill_name(cleaned_name)
+    slug = _slug(cleaned_name)
+    if db.scalar(
+        select(Skill).where((Skill.normalized_name == normalized) | (Skill.slug == slug))
+    ):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Skill already exists.")
-    skill = Skill(name=payload.name.strip(), slug=slug, category_id=payload.category_id, is_active=True)
+    skill = Skill(
+        name=cleaned_name,
+        normalized_name=normalized,
+        slug=slug,
+        category_id=payload.category_id,
+        status=SkillStatus.APPROVED.value,
+        is_active=True,
+        reviewed_by_user_id=admin.id,
+        reviewed_at=datetime.now(timezone.utc),
+    )
     db.add(skill)
-    db.flush()
+    try:
+        db.flush()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Skill already exists.")
     record_audit_event(
         db, actor_user_id=admin.id, action="SKILL_CREATED", target_type="SKILL", target_id=skill.id
     )

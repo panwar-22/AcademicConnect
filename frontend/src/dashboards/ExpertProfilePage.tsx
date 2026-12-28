@@ -3,12 +3,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, ExternalLink } from "lucide-react";
 import { Link } from "react-router-dom";
 import { DashboardLayout } from "@/components/shared/DashboardLayout";
+import { SkillAutocompletePicker } from "@/components/shared/SkillAutocompletePicker";
 import { VerificationBadge } from "@/components/shared/VerificationBadge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuth } from "@/hooks/useAuth";
-import { cn } from "@/lib/utils";
 import { ApiError } from "@/services/apiClient";
 import { expertsApi, taxonomyApi } from "@/services/marketplaceApi";
 import type { AvailabilityStatus, FeeType, WorkMode } from "@/types/api";
@@ -27,7 +27,7 @@ export function ExpertProfilePage() {
 
   const skillsQuery = useQuery({
     queryKey: ["taxonomy", "skills"],
-    queryFn: taxonomyApi.skills,
+    queryFn: () => taxonomyApi.skills(),
   });
 
   const [headline, setHeadline] = useState("");
@@ -100,12 +100,6 @@ export function ExpertProfilePage() {
       setError(err instanceof ApiError ? err.message : "Failed to save expert profile.");
     },
   });
-
-  const toggleSkill = (id: string) => {
-    setSelectedSkills((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id],
-    );
-  };
 
   return (
     <DashboardLayout
@@ -316,29 +310,16 @@ export function ExpertProfilePage() {
           </div>
         </div>
 
-        <div className="space-y-2">
-          <Label>Skills</Label>
-          <div className="flex flex-wrap gap-2">
-            {(skillsQuery.data ?? []).map((skill) => {
-              const active = selectedSkills.includes(skill.id);
-              return (
-                <button
-                  key={skill.id}
-                  type="button"
-                  onClick={() => toggleSkill(skill.id)}
-                  className={cn(
-                    "rounded-full border px-3 py-1 text-xs font-medium transition-colors",
-                    active
-                      ? "border-emerald-600 bg-emerald-600 text-white"
-                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50",
-                  )}
-                >
-                  {skill.name}
-                </button>
-              );
-            })}
-          </div>
-        </div>
+        <SkillAutocompletePicker
+          id="expert-skills"
+          label="Skills"
+          selectedIds={selectedSkills}
+          onChange={setSelectedSkills}
+          availableSkills={[
+            ...(skillsQuery.data ?? []),
+            ...(profileQuery.data?.skills ?? []),
+          ]}
+        />
 
         <label className="flex items-center gap-2 text-sm text-slate-700">
           <input

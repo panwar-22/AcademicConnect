@@ -8,9 +8,9 @@ import { safeDocumentErrorMessage } from "@/lib/documentErrors";
 import { cn } from "@/lib/utils";
 import { adminApi } from "@/services/adminApi";
 import { documentsApi } from "@/services/marketplaceApi";
-import type { DocumentItem } from "@/types/api";
+import type { DocumentItem, SkillStatus } from "@/types/api";
 
-type TabKey = "overview" | "verifications" | "users" | "requirements" | "reports" | "audit";
+type TabKey = "overview" | "verifications" | "skills" | "users" | "requirements" | "reports" | "audit";
 
 export function AdminDashboardPage() {
   const [tab, setTab] = useState<TabKey>("overview");
@@ -24,6 +24,8 @@ export function AdminDashboardPage() {
   const [confirmSuspendUserId, setConfirmSuspendUserId] = useState<string | null>(null);
   const [suspendReason, setSuspendReason] = useState("");
   const [actionError, setActionError] = useState<string | null>(null);
+  const [skillStatusFilter, setSkillStatusFilter] = useState<SkillStatus | "ALL">("PENDING");
+  const [skillReviewNotes, setSkillReviewNotes] = useState<Record<string, string>>({});
   const queryClient = useQueryClient();
 
   const loadClaimDocs = async (claimId: string, forceReload = false) => {
@@ -106,6 +108,12 @@ export function AdminDashboardPage() {
     enabled: tab === "audit",
   });
 
+  const skillsQuery = useQuery({
+    queryKey: ["admin", "skills", skillStatusFilter],
+    queryFn: () => adminApi.skills(skillStatusFilter === "ALL" ? undefined : skillStatusFilter),
+    enabled: tab === "skills",
+  });
+
   const decideClaim = useMutation({
     mutationFn: ({ id, status }: { id: string; status: "UNDER_REVIEW" | "VERIFIED" | "REJECTED" }) =>
       adminApi.decideVerification(id, status, `Reviewed via admin console (${status}).`),
@@ -149,9 +157,22 @@ export function AdminDashboardPage() {
     },
   });
 
+  const reviewSkill = useMutation({
+    mutationFn: ({ id, status, note }: { id: string; status: "APPROVED" | "REJECTED"; note?: string }) =>
+      adminApi.reviewSkill(id, { status, review_note: note?.trim() || undefined }),
+    onSuccess: async () => {
+      setActionError(null);
+      await queryClient.invalidateQueries({ queryKey: ["admin", "skills"] });
+      await queryClient.invalidateQueries({ queryKey: ["taxonomy", "skills"] });
+      await queryClient.invalidateQueries({ queryKey: ["admin", "audit"] });
+    },
+    onError: () => setActionError("Could not update skill status. Please try again."),
+  });
+
   const tabs: { key: TabKey; label: string }[] = [
     { key: "overview", label: "Overview" },
     { key: "verifications", label: "Verifications" },
+    { key: "skills", label: "Skills" },
     { key: "users", label: "Users" },
     { key: "requirements", label: "Requirements" },
     { key: "reports", label: "Reports" },
@@ -568,6 +589,122 @@ export function AdminDashboardPage() {
                 >
                   Dismiss
                 </Button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {tab === "skills" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {(["PENDING", "APPROVED", "REJECTED", "ALL"] as const).map((statusKey) => (
+              <button
+                key={statusKey}
+                type="button"
+                onClick={() => setSkillStatusFilter(statusKey)}
+                className={cn(
+                  "rounded-full border px-3 py-1 text-xs font-medium",
+                  skillStatusFilter === statusKey
+                    ? "border-navy-800 bg-navy-800 text-white"
+                    : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50",
+                )}
+              >
+                {statusKey === "ALL" ? "All" : statusKey}
+              </button>
+            ))}
+          </div>
+          {skillsQuery.isLoading && (
+            <p className="text-sm text-slate-500">Loading skill catalogue…</p>
+          )}
+          {skillsQuery.isError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700"
+            >
+              <span>Unable to load skills.</span>
+              <Button variant="outline" size="sm" onClick={() => void skillsQuery.refetch()}>
+                Retry
+              </Button>
+            </div>
+          )}
+          {!skillsQuery.isLoading && !skillsQuery.isError && (skillsQuery.data ?? []).length === 0 && (
+            <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500">
+              No skills match this filter.
+            </div>
+          )}
+          {(skillsQuery.data ?? []).map((skill) => (
+            <div
+              key={skill.id}
+              className="flex flex-wrap items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5"
+            >
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <p className="text-sm font-semibold text-navy-900">{skill.name}</p>
+                  <span
+                    className={cn(
+                      "rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
+                      skill.status === "APPROVED"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        : skill.status === "REJECTED"
+                          ? "border-red-200 bg-red-50 text-red-700"
+                          : "border-amber-200 bg-amber-50 text-amber-800",
+                    )}
+                  >
+                    {skill.status}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-500">
+                  Normalized: <code>{skill.normalized_name}</code> ·{" "}
+                  {new Date(skill.created_at).toLocaleString("en-IN")}
+                </p>
+                {skill.review_note && (
+                  <p className="text-xs text-slate-600">Note: {skill.review_note}</p>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  aria-label={`Review note for ${skill.name}`}
+                  placeholder="Optional review note"
+                  value={skillReviewNotes[skill.id] ?? ""}
+                  onChange={(e) =>
+                    setSkillReviewNotes((prev) => ({ ...prev, [skill.id]: e.target.value }))
+                  }
+                  className="h-8 w-44 rounded-lg border border-slate-300 px-2.5 text-xs"
+                />
+                {skill.status !== "APPROVED" && (
+                  <Button
+                    variant="accent"
+                    size="sm"
+                    disabled={reviewSkill.isPending}
+                    onClick={() =>
+                      reviewSkill.mutate({
+                        id: skill.id,
+                        status: "APPROVED",
+                        note: skillReviewNotes[skill.id],
+                      })
+                    }
+                  >
+                    Approve
+                  </Button>
+                )}
+                {skill.status !== "REJECTED" && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={reviewSkill.isPending}
+                    onClick={() =>
+                      reviewSkill.mutate({
+                        id: skill.id,
+                        status: "REJECTED",
+                        note: skillReviewNotes[skill.id],
+                      })
+                    }
+                  >
+                    Reject
+                  </Button>
+                )}
               </div>
             </div>
           ))}

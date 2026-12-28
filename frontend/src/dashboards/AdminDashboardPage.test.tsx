@@ -13,6 +13,8 @@ const mockClaimDocuments = vi.fn();
 const mockOpenDownload = vi.fn();
 const mockUsers = vi.fn();
 const mockUpdateUserStatus = vi.fn();
+const mockAdminSkills = vi.fn();
+const mockReviewSkill = vi.fn();
 
 vi.mock("@/hooks/useAuth", () => ({
   useAuth: () => ({
@@ -33,6 +35,8 @@ vi.mock("@/services/adminApi", () => ({
     reports: vi.fn().mockResolvedValue([]),
     auditLogs: vi.fn().mockResolvedValue([]),
     updateUserStatus: (...args: unknown[]) => mockUpdateUserStatus(...args),
+    skills: (...args: unknown[]) => mockAdminSkills(...args),
+    reviewSkill: (...args: unknown[]) => mockReviewSkill(...args),
     moderateRequirement: vi.fn(),
     updateReport: vi.fn(),
   },
@@ -159,6 +163,55 @@ describe("AdminDashboardPage document viewer error handling", () => {
       expect(dlAlert).toHaveTextContent("awaiting malware scanning");
       expect(dlAlert).not.toHaveTextContent("LEAK");
       expect(dlAlert).not.toHaveTextContent("private-bucket");
+    });
+  });
+
+  it("lets admin approve or reject pending custom skill suggestions with review note", async () => {
+    const user = userEvent.setup();
+    mockAdminSkills.mockReset().mockResolvedValue([
+      {
+        id: "sk-1",
+        name: "Quantum Computing",
+        normalized_name: "quantum computing",
+        slug: "quantum-computing",
+        category_id: null,
+        status: "PENDING",
+        is_active: false,
+        suggested_by_user_id: "u1",
+        reviewed_by_user_id: null,
+        reviewed_at: null,
+        review_note: null,
+        created_at: new Date().toISOString(),
+      },
+    ]);
+    mockReviewSkill.mockReset().mockResolvedValue({
+      id: "sk-1",
+      status: "APPROVED",
+      is_active: true,
+    });
+
+    renderAdmin();
+    await user.click(await screen.findByRole("button", { name: "Skills" }));
+    expect(await screen.findByText("Quantum Computing")).toBeInTheDocument();
+
+    await user.type(
+      screen.getByLabelText("Review note for Quantum Computing"),
+      "Valid academic domain",
+    );
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => {
+      expect(mockReviewSkill).toHaveBeenCalledWith("sk-1", {
+        status: "APPROVED",
+        review_note: "Valid academic domain",
+      });
+    });
+
+    await user.click(screen.getByRole("button", { name: "Reject" }));
+    await waitFor(() => {
+      expect(mockReviewSkill).toHaveBeenCalledWith("sk-1", {
+        status: "REJECTED",
+        review_note: "Valid academic domain",
+      });
     });
   });
 });

@@ -14,6 +14,7 @@ from app.models.enums import (
     OrgMemberStatus,
     RequirementStatus,
     ServiceStatus,
+    SkillStatus,
     UserRole,
     VerificationClaimType,
     VerificationStatus,
@@ -75,7 +76,13 @@ def _validate_skills(db: Session, skill_ids: list[uuid.UUID]) -> list[uuid.UUID]
     if not unique_ids:
         return []
     found = set(
-        db.scalars(select(Skill.id).where(Skill.id.in_(unique_ids), Skill.is_active.is_(True))).all()
+        db.scalars(
+            select(Skill.id).where(
+                Skill.id.in_(unique_ids),
+                Skill.is_active.is_(True),
+                Skill.status == SkillStatus.APPROVED.value,
+            )
+        ).all()
     )
     if found != set(unique_ids):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="One or more skills are invalid.")

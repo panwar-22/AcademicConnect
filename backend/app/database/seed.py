@@ -4,7 +4,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.database.session import get_session_factory
+from app.models.enums import SkillStatus
 from app.models.taxonomy import Category, Skill
+from app.services.taxonomy_service import normalize_skill_name
 
 INITIAL_CATEGORIES: list[tuple[str, str, str, int]] = [
     ("Workshops & Hands-on Training", "workshops", "Practical technical and domain workshops.", 1),
@@ -66,8 +68,10 @@ def seed_taxonomy(db: Session) -> tuple[int, int]:
             db.add(
                 Skill(
                     name=name,
+                    normalized_name=normalize_skill_name(name),
                     slug=slug,
                     category_id=category.id if category else None,
+                    status=SkillStatus.APPROVED.value,
                     is_active=True,
                 )
             )

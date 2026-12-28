@@ -1,5 +1,5 @@
 import { apiRequest } from "@/services/apiClient";
-import type { DocumentItem, Requirement, VerificationClaim } from "@/types/api";
+import type { DocumentItem, Requirement, SkillStatus, SkillSuggestion, VerificationClaim } from "@/types/api";
 
 export interface AdminMetrics {
   total_users: number;
@@ -95,4 +95,17 @@ export const adminApi = {
       body: JSON.stringify({ status, resolution_note }),
     }),
   auditLogs: () => apiRequest<AdminAuditLogItem[]>("/admin/audit-logs", { auth: true }),
+  skills: (status?: SkillStatus) => {
+    const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+    return apiRequest<SkillSuggestion[]>(`/admin/skills${qs}`, { auth: true });
+  },
+  reviewSkill: (
+    skillId: string,
+    payload: { status: "APPROVED" | "REJECTED"; category_id?: string | null; review_note?: string },
+  ) =>
+    apiRequest<SkillSuggestion>(`/admin/skills/${skillId}`, {
+      method: "PATCH",
+      auth: true,
+      body: JSON.stringify(payload),
+    }),
 };

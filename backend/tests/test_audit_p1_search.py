@@ -66,13 +66,17 @@ def test_expert_search_finds_by_skill_area_partial_name_and_tracks_updates() -> 
             skill_a = Skill(
                 category_id=cat.id,
                 name=skill_token,
+                normalized_name=skill_token.lower(),
                 slug=f"qubitskill-{tag}",
+                status="APPROVED",
                 is_active=True,
             )
             skill_b = Skill(
                 category_id=cat.id,
                 name=f"BioSkill{tag}",
+                normalized_name=f"bioskill{tag}",
                 slug=f"bioskill-{tag}",
+                status="APPROVED",
                 is_active=True,
             )
             db.add_all([skill_a, skill_b])

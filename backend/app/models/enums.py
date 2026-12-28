@@ -167,3 +167,9 @@ class ReportTargetType(StrEnum):
     REQUIREMENT = "REQUIREMENT"
     SERVICE = "SERVICE"
     REVIEW = "REVIEW"
+
+
+class SkillStatus(StrEnum):
+    PENDING = "PENDING"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
